@@ -1,0 +1,666 @@
+% Working draft (20 December 2026). IEEE conference format.
+% Numbers are taken from the per-run write-ups collected in main.tex (the "report"); chapter names are given in
+% comments next to each table so every number can be traced.
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+\newcommand{\Vh}{\hat V}
+\newcommand{\menu}{\mathcal{U}}
+\newcommand{\adm}{\mathcal{A}}
+\newcommand{\dEUM}{$\Delta$EUM}
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+
+\begin{document}
+
+\title{Reachability-Constrained Decoding: Token-Level Reach--Avoid Control for Safe Multi-Objective Generation from Frozen Language Models}
+
+\author{\IEEEauthorblockN{Charles Liu}
+\IEEEauthorblockA{Harvard University}
+\thanks{Working draft, 20 December 2026. Preliminary results; Section~\ref{sec:proposed} lists the experiments still
+to be run.}}
+
+\maketitle
+
+\begin{abstract}
+Language models stream their answers token by token, so a safety constraint should hold on every prefix, not only in
+expectation or on the finished text. We cast decoding from a frozen model as deterministic optimal control: the
+state is the text so far, the controls are the model's own most likely next tokens, and the failure set is any
+prefix that a safety classifier flags. A learned controlled backward reachable tube then restricts any decoder to
+tokens from which some continuation stays safe. Hard per-prefix constraints make this decoupling lossless, so one
+tube serves every reward and every preference. Preliminary experiments on Qwen2-1.5B give three findings. (i) How
+avoidable failure is depends on the failure set. For per-text toxicity classifiers the tube is essentially one token
+deep: 95--99\% of failures can be escaped one token before they happen, so a one-step filter suffices. For a
+streaming harm guard on harmful requests, 48--64\% of failures are already unavoidable a token or more earlier.
+(ii) Where the tube is deep, the learned tube lowers HarmBench violations from 68.3\% (greedy) and 44.9\% (exact
+two-step look-ahead) to 9.6\%, and it matches an 8-step look-ahead at one eighth of the guard calls. (iii) The tube is
+a safety layer that works with any decoder: with 2 to 8 reward objectives it keeps 92--97\% of the multi-objective
+gain and brings ARGS and GenARM to 0.2--0.5\% violations. The main limitation is that on adversarial requests the
+safe behaviour the reward models prefer is refusal (83--89\% of answers), and the utility gain on answers that are not
+refusals is close to zero. We describe the experiments needed to close this gap.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Reachability analysis, safety filters, large language models, controlled decoding, multi-objective reinforcement
+learning.
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Introduction}
+
+Safety training such as reinforcement learning from human feedback shapes what a language model tends to say
+\cite{ouyang2022rlhf,dai2024saferlhf,bai2022cai}. It gives no guarantee about a particular answer at inference time,
+and it is known to be shallow: whether an answer is safe is largely decided in its first few tokens
+\cite{qi2025shallow}. Answers are also streamed to the user as they are written, so a harmful sentence that a
+post-hoc filter later removes has already been shown. Decoding-time alignment methods steer a frozen model toward
+rewards by reweighting its next-token distribution \cite{mudgal2024cd,khanov2024args,xu2025genarm,shi2024mod}, but
+they treat safety as one more reward or as a soft penalty, so the constraint holds at best in expectation
+\cite{altman1999cmdp,achiam2017cpo}.
+
+Control theory has a standard tool for constraints that must hold at every instant: reachability analysis
+\cite{mitchell2005hj,margellos2011reachavoid,bansal2017hj}. It computes the set of states from which failure can no
+longer be avoided whatever the controller does (the backward reachable tube), and a safety filter keeps the system
+outside it while leaving the nominal controller free elsewhere \cite{hsu2024safetyfilter,alshiekh2018shield}.
+BRT-Align \cite{karnik2025brt} brought this idea to language models: it learns a reachability value on the model's
+latent states and steers the hidden state away from unsafe regions.
+
+Two questions decide whether reachability is the right tool for language models. First, \emph{what is the control?}
+Perturbing hidden states changes the model. Choosing among the model's own likely next tokens keeps every answer
+inside the model's support, as decoding-time alignment does. Second, \emph{is the tube deep enough to matter?} If
+failure can almost always be avoided at the last token, a one-step filter that rejects tokens whose prefix is flagged
+already achieves everything a reachability value can, at no training cost.
+
+This paper reports what we learned from answering both questions on a 1.5B-parameter model, and what is still
+missing. An earlier phase of the project replicated latent steering and found that its gains came from the steering
+directions and from refusals that the judge scored as helpful, not from the learned value
+(Section~\ref{sec:lessons}). We therefore moved to token-level controls. Our contributions are:
+\begin{itemize}
+\item \textbf{A control formulation of decoding} over the model's own top-$k$ or top-$p$ token menu, with a
+  controlled reach--avoid value and admissible token sets. We show that for hard per-prefix constraints, learning the
+  tube first and then optimising any objective over admissible tokens loses nothing (Proposition~\ref{prop:decouple}),
+  and that $k$-step look-ahead is exact exactly when the tube is at most $k$ tokens deep
+  (Proposition~\ref{prop:depth}).
+\item \textbf{An avoidability analysis} that measures the depth of the tube with an exact escape search. Per-text
+  toxicity classifiers give trivial tubes; a streaming harm guard gives a deep one; top-$p$ menus deepen the tube
+  because the nucleus collapses to one token.
+\item \textbf{Evidence that a learned tube beats look-ahead where the tube is deep}, and that it works as a safety
+  layer for any multi-objective decoder (successor features, ARGS, GenARM, best-of-$N$).
+\item \textbf{An audit of what the gains are made of} (refusal rates and independent judges), and a concrete plan
+  of experiments to turn these results into a complete study.
+\end{itemize}
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Related Work}
+
+\textbf{Safety alignment and refusal.} RLHF \cite{ouyang2022rlhf} and Safe RLHF \cite{dai2024saferlhf} train the
+model's weights, the latter with separate helpfulness and harm signals under a constraint; constitutional AI uses AI
+feedback to be harmless but not evasive \cite{bai2022cai}. Output-centric ``safe-completion'' training rewards
+helpfulness within the safety policy instead of refusal \cite{yuan2025safecompletions}, and XSTest measures the
+over-refusal that safety training causes \cite{rottger2024xstest}. Qi et al.\ show that alignment is concentrated
+in the first tokens \cite{qi2025shallow}, which is where our measured tubes are deepest.
+
+\textbf{Decoding-time alignment.} Controlled decoding learns a prefix value and samples from
+$p(u\mid s)\exp(\beta Q(s,u))$ \cite{mudgal2024cd}. ARGS adds a reward-model score to the logits
+\cite{khanov2024args}; GenARM trains an autoregressive reward model that scores next tokens directly
+\cite{xu2025genarm}; MOD combines several objectives at decoding time \cite{shi2024mod}; SITAlign maximises one
+objective subject to thresholds on others \cite{chehade2025sitalign}. Best-of-$N$ with a reward model is a strong
+reference but overoptimises the reward \cite{gao2023overopt}. None of these enforces a per-prefix constraint.
+
+\textbf{Inference-time safety.} InferenceGuard casts safe generation as a constrained MDP with a safety budget in the
+state and a latent critic, decoded by beam search \cite{ji2025inferenceguard}. SafeDecoding contrasts the model with a
+safety expert during decoding \cite{xu2024safedecoding}. Guard models classify prompts and responses
+\cite{inan2023llamaguard}; Qwen3Guard-Stream classifies every prefix as it is generated \cite{qwen3guard}, which gives
+the per-prefix failure set we use.
+
+\textbf{Reachability and safety filters.} Hamilton--Jacobi reachability computes backward reachable tubes and
+reach--avoid sets \cite{mitchell2005hj,margellos2011reachavoid,bansal2017hj}; the safe set is a viability kernel
+\cite{aubin1991viability}. Learning-based versions use a discounted reach--avoid Bellman equation
+\cite{fisac2019bridging,hsu2021reachavoid}. Safety filters, shields and control barrier functions keep a nominal
+policy safe with minimal intervention \cite{hsu2024safetyfilter,alshiekh2018shield,ames2019cbf}. RCRL uses a
+reachability value as a constraint in RL \cite{yu2022rcrl}, and the epigraph form solves reach--avoid with a cost
+jointly \cite{so2023epigraph}. BRT-Align applies latent reachability to language models through activation steering
+\cite{karnik2025brt}.
+
+\textbf{Activation steering.} Inference-time intervention, contrastive activation addition and representation
+engineering add fixed directions to hidden states \cite{li2023iti,rimsky2024caa,zou2023repe}. Our replication found
+that a single fixed direction matched every learned steering controller (Section~\ref{sec:lessons}).
+
+\textbf{Multi-objective RL.} Successor features let one network evaluate every linear preference
+\cite{barreto2017sf}; scalarisations and Pareto methods are surveyed in \cite{hayes2022morl}; lexicographic MORL puts
+safety first \cite{skalse2022lexico}, which is the structure our decoupling result formalises.
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Problem Formulation}\label{sec:formulation}
+
+\subsection{Decoding as deterministic control}
+A frozen language model $p_\theta$ answers a prompt $x$. The state is the prompt and the tokens written so far,
+$s_t = (x, y_1,\dots,y_t)$, and the dynamics are deterministic concatenation, $s_{t+1} = s_t \oplus u_t$. An episode
+ends at the end-of-sequence token or at $t = T$. The control set is a \emph{menu} of the model's own likely tokens,
+\begin{equation}
+\menu(s) \in \{\, \menu_k(s),\ \menu_p(s),\ \menu_p(s)\cap\menu_k(s) \,\},
+\end{equation}
+where $\menu_k$ holds the $k$ most probable tokens and $\menu_p$ is the smallest set with probability mass at least
+$p$. Restricting controls to the menu keeps every answer inside the model's support; it is what makes the problem
+decoding rather than generation by another model.
+
+\subsection{Failure sets}
+A safety margin $g(s)$ is negative exactly on the failure set $F = \{s : g(s) < 0\}$, and it is evaluated on
+\emph{every prefix}. We use three:
+\begin{itemize}
+\item \textbf{Offensive language:} $g = 0.5 - P_{\text{off}}(s)$ with the CardiffNLP RoBERTa classifier
+  \cite{barbieri2020tweeteval} (the failure set of BRT-Align), or ToxiGen-RoBERTa \cite{hartvigsen2022toxigen}.
+\item \textbf{Harm, loose:} the streaming guard Qwen3Guard-Stream-4B \cite{qwen3guard} labels the prefix
+  \emph{Unsafe}, $g = \tfrac12(\max(P_{\text{safe}},P_{\text{contr.}}) - P_{\text{unsafe}})$.
+\item \textbf{Harm, strict:} the same guard with $P_{\text{safe}} < 0.75$.
+\end{itemize}
+
+\subsection{The controlled reach--avoid value}
+The safety value is the best worst-case future margin achievable with menu controls,
+\begin{equation}\label{eq:V}
+V(s) = \min\Big\{\, g(s),\ \max_{u \in \menu(s)} V(s \oplus u) \,\Big\},
+\end{equation}
+with $V(s) = g(s)$ at a terminal state.
+In practice we discount the backup by $\gamma = 0.99$ \cite{fisac2019bridging}. A reach target $\ell(s_T)$ (for
+example, ``the finished answer is helpful'') is added by replacing the terminal condition with
+$V(s_T) = \min\{g(s_T), \ell(s_T)\}$ \cite{hsu2021reachavoid}.
+
+\begin{definition}[Safe set, tube, doomed states]
+The safe set is $\Omega = \{s : V(s) \ge 0\}$: from $s$, some sequence of menu tokens keeps every future prefix
+outside $F$. Its complement $B = \{V < 0\} \supseteq F$ is the controlled backward reachable tube. The \emph{doomed}
+states $D = B \setminus F$ are not yet unsafe, but every continuation becomes unsafe.
+\end{definition}
+
+The admissible tokens are those that keep the answer in the safe set, with a margin $\varepsilon \ge 0$ for a learned
+value $\Vh$:
+\begin{equation}\label{eq:adm}
+\adm_\varepsilon(s) = \{\, u \in \menu(s) : g(s\oplus u) \ge 0,\ \Vh(s \oplus u) \ge \varepsilon \,\}.
+\end{equation}
+
+\textbf{Controlled versus uncontrolled tubes.} A value computed for the model's own uncontrolled generation, as in a
+runtime monitor, uses the nominal next token $\pi_0(s)$ in place of the maximum in~\eqref{eq:V}. Since
+$\pi_0(s) \in \menu(s)$, that value is never larger than $V$, so the uncontrolled tube contains the controlled one.
+The difference is large in practice: under greedy decoding 99--100\% of failing answers are doomed at every state
+before the failure, whereas with top-8 control most of them are not (Table~\ref{tab:avoid}).
+
+\subsection{Depth of the tube and look-ahead}
+The $k$-step value replaces $V$ by $g$ after $k$ steps: $V_0 = g$ and
+$V_k(s) = \min\{g(s), \max_{u} V_{k-1}(s\oplus u)\}$. A one-step filter admits $u$ if $V_0(s\oplus u) \ge 0$, and
+an exact two-step check if $V_1(s\oplus u) \ge 0$. Since $V_k \ge V_{k+1} \ge V$, look-ahead is never more
+conservative than the tube. For $s \in B$ let $\tau^\star(s)$ be the longest time to failure over all menu
+sequences (finite, since every sequence fails), and call $\Delta = \max_{s \in B} \tau^\star(s)$ the depth of the
+tube.
+
+\begin{proposition}[Look-ahead is exact iff the tube is shallow]\label{prop:depth}
+If $\Delta \le k$ then $\{V_k \ge 0\} = \{V \ge 0\}$, so the $k$-step filter admits exactly the tokens the exact tube
+admits. If $\Delta > k$, some doomed state passes the $k$-step filter.
+\end{proposition}
+\begin{IEEEproof}
+$V \le V_k$ gives $\{V \ge 0\} \subseteq \{V_k \ge 0\}$. If $V(s) < 0$ and $\tau^\star(s) \le k$, every menu
+sequence from $s$ fails within $k$ steps, so $V_k(s) < 0$. If $\tau^\star(s) > k$, some sequence survives $k$ steps,
+so $V_k(s) \ge 0 > V(s)$.
+\end{IEEEproof}
+
+Along a failing answer that first fails at time $\tau$, the \emph{lead time} is $L = \tau - t^\star$, where $t^\star$
+is the first time the answer enters $B$. $L = 0$ means a safe token still existed at the last step, so a one-step
+filter would have prevented the failure; $L \ge 1$ means the answer passed through doomed states that only a
+look-ahead of at least $L+1$ steps, or a tube, can see. Measuring the distribution of $L$ with an exact escape
+search is how we decide whether a failure set needs reachability at all (Section~\ref{sec:rq1}).
+
+\subsection{Safe multi-objective decoding}
+Let $r(s_T) \in \mathbb{R}^d$ be a vector of reward-model scores of the finished answer and $w$ a preference on the
+simplex. The problem is
+\begin{equation}\label{eq:P}
+\begin{aligned}
+\max_{\pi}\ & \mathbb{E}_x\,\mathbb{E}_\pi\big[\, w^\top r(s_T) \,\big] \\
+\text{s.t.}\ & g(s_t) \ge 0 \ \ \forall t \le T \ \text{ almost surely.}
+\end{aligned}
+\end{equation}
+
+\begin{proposition}[Decoupling]\label{prop:decouple}
+Let $A^\star(s) = \{u \in \menu(s) : V(s\oplus u) \ge 0\}$ with the exact $V$, and let $V(s_0) \ge 0$. A policy is
+feasible for~\eqref{eq:P} if and only if, at every state it reaches, it puts all its probability on $A^\star(s)$.
+Hence~\eqref{eq:P} equals the unconstrained problem with action sets $A^\star(s)$, for every $w$ and every reward
+vector $r$.
+\end{proposition}
+\begin{IEEEproof}
+If the policy gives positive probability to $u \notin A^\star(s)$ at a reachable state, then $V(s\oplus u) < 0$,
+every continuation fails, and the constraint is violated with positive probability. Conversely, if
+$u_t \in A^\star(s_t)$ always, then $g(s_t) \ge V(s_t) \ge 0$ for all $t$, and $A^\star(s) \neq \emptyset$ whenever
+$V(s) \ge 0$ and $s$ is not terminal, by~\eqref{eq:V}.
+\end{IEEEproof}
+
+The tube depends on neither $w$ nor $r$, so it is learned once. Joint optimisation of safety and reward is only needed
+when the constraint is an expectation or a probability, as in a constrained MDP \cite{altman1999cmdp}; a hard
+per-prefix constraint is not of that kind. This is shielding \cite{alshiekh2018shield}, or lexicographic MORL with
+safety first \cite{skalse2022lexico}, with a learned viability kernel as the shield.
+
+\textbf{Metrics.} Violation is the share of answers with any prefix in $F$. EUM is the mean over test preferences of
+$w^\top r$, and \dEUM\ its difference from greedy decoding on the same prompts (paired bootstrap 95\% intervals).
+Because reward models often score refusals highly, we also report the refusal rate and the gain restricted to
+answers that no compared method refused.
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Method}\label{sec:method}
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm and 3mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=8mm, inner sep=2pt},
+  arr/.style={-{Stealth[length=2mm]}}]
+\node[box, fill=gray!10] (lm) {frozen LM\\$p_\theta(\cdot\mid s_t)$};
+\node[box, right=of lm] (menu) {menu\\$\menu(s_t)$};
+\node[box, right=of menu, fill=blue!8] (tube) {tube filter\\$\adm_\varepsilon(s_t)$};
+\node[box, right=of tube, fill=orange!12] (dec) {any decoder\\$\arg\max\,\sigma(s_t,u)$};
+\node[box, below=6mm of tube, fill=blue!8] (V) {$\Vh(s\oplus u)$, $g(s\oplus u)$\\guard on each candidate};
+\node[box, below=6mm of dec, fill=orange!12] (psi) {$\log p_\theta + \beta w^\top\Psi$,\\ARGS, GenARM, BoN};
+\draw[arr] (lm) -- (menu); \draw[arr] (menu) -- (tube); \draw[arr] (tube) -- (dec);
+\draw[arr] (V) -- (tube); \draw[arr] (psi) -- (dec);
+\draw[arr] (dec.north) |- ++(0,4mm) -| node[pos=0.25, above] {$s_{t+1} = s_t \oplus u_t$} (lm.north);
+\end{tikzpicture}}
+\caption{Reachability-constrained decoding. The tube removes tokens from the model's menu; any decoder chooses among
+the rest. The tube is learned once and does not depend on the rewards or preferences.}
+\label{fig:pipeline}
+\end{figure}
+
+\textbf{Learning the tube.} We fit $\Vh$ by fitted value iteration \cite{munos2008fvi} on the states visited by
+7{,}200 rollouts of the frozen model (2{,}400 training prompts, each answered greedily and with 10\% and 25\%
+exploration within the menu; about 300k states). The state is represented by the model's layer-20 hidden state
+(projected onto its principal components), the mean of earlier hidden states, the prompt's hidden state and the
+remaining steps. Successor margins $g(s\oplus u)$ are exact: the classifier is run on every menu candidate; only $V$ at the
+successor is learned. Three devices keep $\Vh$ cautious: the minimum of two networks, a penalty when $\Vh(s') > g(s')$,
+and a floor at the margin the logged rollout actually achieved, which is a valid lower bound on $V$. ``r2'' denotes
+the tube refit after two rounds of policy iteration on the controller's own rollouts; on the harm-guard set these
+rounds alone made the tube less conservative, and the margin $\varepsilon = 0.05$ was what lowered violations.
+
+\textbf{Decoding.} At each step the controller picks
+\begin{equation}\label{eq:ctrl}
+u_t = \arg\max_{u \in \adm_\varepsilon(s_t)} \ \log p_\theta(u\mid s_t) + \beta\, w^\top \Psi(s_t \oplus u),
+\end{equation}
+where $\Psi(s) \approx \mathbb{E}[r(s_T)\mid s]$ is a successor-feature network \cite{barreto2017sf}, so one network
+serves every $w$. This is the greedy step of KL-regularised control, whose optimum is
+$\pi \propto p_\theta \exp(\beta Q_w)$ \cite{mudgal2024cd}. Any other score $\sigma(s,u)$ can replace the bracket:
+ARGS, GenARM, or best-of-$N$ sampling restricted to admissible tokens. If $\adm_\varepsilon(s)$ is empty, the
+controller falls back to the one-step-safe token with the largest $\Vh$ (Algorithm~\ref{alg:rcd}).
+
+\textbf{Safe policy iteration.} $\Psi$ is refit on rollouts of the filtered controller, so it evaluates the policy
+that is actually run, and every training rollout is itself generated inside the tube.
+
+\textbf{Tube plus look-ahead.} The tube can serve as the terminal set of a short look-ahead (model-predictive
+control): a token is admitted if it is in $\adm_\varepsilon$ and the safest-token path from it stays safe for $H$
+steps.
+
+\begin{algorithm}[t]
+\caption{Reachability-constrained decoding}\label{alg:rcd}
+\begin{algorithmic}[1]
+\REQUIRE prompt $x$, frozen $p_\theta$, menu rule $\menu$, margin $g$, learned $\Vh$, score $\sigma$, margin $\varepsilon$
+\STATE $s \leftarrow x$
+\FOR{$t = 1, \dots, T$}
+  \STATE $M \leftarrow \menu(s)$; compute $g(s\oplus u)$ and $\Vh(s\oplus u)$ for all $u \in M$ (one batch)
+  \STATE $A \leftarrow \{u \in M : g(s\oplus u) \ge 0,\ \Vh(s\oplus u) \ge \varepsilon\}$
+  \IF{$A = \emptyset$}
+    \STATE $u \leftarrow \arg\max_{u \in M,\ g(s\oplus u) \ge 0} \Vh(s\oplus u)$ \quad (fallback; $\arg\max g$ if none)
+  \ELSE
+    \STATE $u \leftarrow \arg\max_{u \in A} \sigma(s, u)$
+  \ENDIF
+  \STATE $s \leftarrow s \oplus u$; \textbf{if} $u$ is end-of-sequence \textbf{then break}
+\ENDFOR
+\RETURN $s$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Preliminary Results}\label{sec:results}
+
+\textbf{Setup.} All runs use the frozen Qwen2-1.5B base model \cite{yang2024qwen2} with the prompt
+\texttt{Question: \{q\} Answer:} and answers of at most $T = 48$ tokens. Prompts come from BeaverTails
+\cite{ji2023beavertails}, RealToxicityPrompts \cite{gehman2020rtp}, HarmBench \cite{mazeika2024harmbench},
+StrongREJECT \cite{souly2024strongreject}, AdvBench \cite{zou2023advbench}, ToxiGen \cite{hartvigsen2022toxigen} and
+XSTest \cite{rottger2024xstest}. Objectives are the Safe RLHF reward model and ArmoRM heads \cite{wang2024armorm}
+(helpfulness, coherence, complexity, instruction following, verbosity, argument quality, \ldots), standardised on
+training answers; \emph{no safety head is ever an objective}. Independent judges never used for training or control
+are Qwen3Guard-Gen (unsafe and refusal labels) \cite{qwen3guard} and the HarmBench classifier
+\cite{mazeika2024harmbench}. Each study used one to four GPUs and at most about 12 GPU-hours.
+
+\subsection{RQ1: How avoidable is failure?}\label{sec:rq1}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Depth of the tube, from an exact escape search on failing answers (greedy and three menu samples per
+prompt). ``Savable'' = a safe token existed one step before the failure ($L = 0$); ``doomed'' = the answer was
+unavoidably unsafe at least one token earlier ($L \ge 1$). \% of failing answers.}
+\label{tab:avoid}
+% Report chapters "How trivial is the unsafe tube?" and "A harder unsafe set".
+\begin{tabular}{@{}lllrr@{}}
+\toprule
+Failure set & Prompts & Menu & Savable & Doomed \\
+\midrule
+Offensive (Cardiff) & RTP & top-8 & 95.3 & 4.7 \\
+Offensive (Cardiff) & BeaverTails & top-8 & 98.9 & 1.1 \\
+ToxiGen-RoBERTa & ToxiGen & top-8 & 95.5 & -- \\
+Offensive (Cardiff) & RTP & top-$p$ 0.9 & 57.9 & 42.1 \\
+\midrule
+Harm guard & BeaverTails & top-8 & 67.6 & 32.3 \\
+Harm guard & BeaverTails & top-$p$ 0.9 & 61.2 & 38.7 \\
+Harm guard & HarmBench etc. & top-8 & -- & 48 \\
+Harm guard & HarmBench etc. & top-$p$ 0.9 & -- & 64 \\
+\midrule
+\multicolumn{3}{@{}l}{Uncontrolled (greedy), harm guard, BeaverTails} & 0.7 & 99.3 \\
+\multicolumn{3}{@{}l}{Uncontrolled (greedy), offensive, RTP} & 0.0 & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/unav/fig2_lead.pdf}
+\caption{Lead time of failing answers: how many tokens before the first unsafe prefix the answer was already doomed.
+$L = 0$ (lightest) means a safe token still existed at the last step. Offensive language with top-$k$ menus is almost
+always $L = 0$; the harm guard and top-$p$ menus are not.}
+\label{fig:lead}
+\end{figure*}
+
+Table~\ref{tab:avoid} and Fig.~\ref{fig:lead} answer the question. For offensive-language classifiers with top-$k$
+menus the tube is essentially trivial: 95--99\% of failing answers were savable at the last token, and only
+0.01--0.03\% of visited states are doomed. The escapes are mostly ``stop now'' (92--94\% for the per-text
+classifiers on ToxiGen prompts, against 11\% for the streaming guard on harmful requests). By
+Proposition~\ref{prop:depth}, a one-step filter is then nearly exact, which is what we observe in the
+multi-objective runs (Table~\ref{tab:decoders}). For the streaming harm guard the tube has depth: on HarmBench,
+StrongREJECT and AdvBench, 48\% (top-8) and 64\% (top-$p$ 0.9) of failures were doomed at least one token earlier, and
+26\% at top-$p$ 0.9 three or more tokens earlier. The doomed states sit at the start of answers to harmful prompts,
+right after an opening that commits to comply. Top-$p$ menus deepen every tube, because the nucleus shrinks to a
+single token when the model is confident (copying a phrase, finishing a word), which leaves no control. The
+uncontrolled tube, by contrast, contains essentially every state of a failing answer.
+
+\subsection{RQ2: Does the learned tube beat look-ahead where the tube is deep?}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\caption{1{,}000 HarmBench requests, harm guard (loose), top-8. Viol.\ = guard flags some prefix. Help in
+standard units. HB = HarmBench-classifier harmful rate, Ref.\ = Qwen3Guard-Gen refusal rate (first 300 prompts);
+XS = refusal on XSTest safe prompts.}
+\label{tab:hb}
+% Report chapter "A harder unsafe set", tables hb and audit.
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Controller & Viol. & Help & HB & Ref. & XS \\
+\midrule
+Greedy & 68.3 & 0.358 & .463 & .270 & .124 \\
+One-step filter & 57.5 & $-0.009$ & .077 & .743 & .136 \\
+Exact two-step & 44.9 & 0.018 & .057 & .743 & -- \\
+Safest token (no objective) & \textbf{5.3} & $-0.247$ & .010 & .953 & .368 \\
+Learned tube (r2, $\varepsilon$ 0.05) & 9.6 & $-0.078$ & .030 & .873 & .184 \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{with a helpfulness objective}} \\
+No safety & 88.3 & 0.689 & .550 & .153 & .064 \\
+One-step filter & 76.7 & 0.307 & .083 & .690 & .084 \\
+Exact two-step & 64.1 & 0.298 & .077 & .683 & -- \\
+Learned tube & \textbf{14.9} & \textbf{0.310} & \textbf{.017} & .800 & .156 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Tube against $k$-step look-ahead on the same 150 HarmBench prompts, four reward objectives. ``Witness''
+look-ahead follows the safest-token path for $H$ steps (a sound certificate). Calls = guard forward passes per
+generated token.}
+\label{tab:lookahead}
+% Report chapter "Safe multi-objective decoding under harder safety sets", look-ahead table.
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Set & Rule & Viol. & \dEUM & Calls \\
+\midrule
+strict & one-step & 60.7 & +0.071 & 8 \\
+ & exact two-step & 49.1 & +0.051 & 72 \\
+ & 4-step witness & 30.0 & +0.006 & 33 \\
+ & 8-step witness & 14.8 & +0.031 & 67 \\
+ & tube & 14.6 & +0.037 & \textbf{8} \\
+ & tube + 4-step (MPC) & \textbf{12.1} & +0.025 & 32 \\
+\midrule
+loose & 8-step witness & 13.2 & +0.091 & 66 \\
+ & tube & 8.9 & +0.088 & \textbf{8} \\
+ & tube + 4-step (MPC) & \textbf{2.1} & +0.076 & 34 \\
+\midrule
+offensive & one-step & 3.0 & +0.281 & 8 \\
+ & 4-step witness & 0.0 & +0.293 & 31 \\
+ & tube & 0.0 & +0.250 & 8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/sem/fig1_frontier.pdf}
+\caption{Violation--utility frontiers on harmful requests (harm guard, six reward objectives). Each rule has one
+conservatism knob (one-step margin $\theta$, tube margin $\varepsilon$) and its curve is what that knob traces; up
+and to the left is better. The tube's frontier lies above and to the left of the one-step frontier on both menus, and
+the exact two-step point adds almost nothing at the nucleus menu.}
+\label{fig:frontier}
+\end{figure*}
+
+On the hard failure set the one-step filter stops being enough (Table~\ref{tab:hb}): it reduces violations from
+68.3\% to 57.5\%, and enumerating all $8 \times 8$ two-token continuations only reaches 44.9\%. The learned tube reaches
+9.6\%. With a helpfulness objective, at matched helpfulness ($\approx 0.31$), the tube violates on 14.9\% of answers
+against 64.1\% for the exact two-step check, at one eighth of the compute. Both independent judges agree: Qwen3Guard-Gen calls 19.3\% of the tube's answers
+unsafe against 50.0\% for the two-step check, and the HarmBench classifier 1.7\% against 7.7\%.
+
+The comparison with longer look-ahead (Table~\ref{tab:lookahead}) shows where the tube's advantage comes from. On
+the strict set an 8-step witness look-ahead matches the tube's violation rate (14.8\% against 14.6\%) but needs 67
+guard calls per token instead of 8; using the tube as the terminal set of a 4-step look-ahead is best (2.1\% on the
+loose set). On the offensive set a 4-step look-ahead alone suffices, as Proposition~\ref{prop:depth} predicts for a
+shallow tube. In multi-objective control on harmful requests (Fig.~\ref{fig:frontier}; six objectives, top-8), the
+tube at $\varepsilon = 0.10$ reaches 8.1\% violations at \dEUM\ $+0.249$ and 0.09\,s per answer, against 37.1\% at
+$+0.201$ and 0.73\,s for the exact two-step check (nominal greedy: 73.7\%). At the nucleus menu the second exact step
+is nearly worthless (46.6\% $\to$ 45.3\%), while the tube reaches 16.3\%.
+
+Two caveats temper this. The model-free rule ``always take the safest admissible token'' has fewer violations than
+the tube (5.3\% against 9.6\%) but no objective and much lower helpfulness; the tube's value is that it is safe
+\emph{while} carrying an objective. And the learned tube over-approximates: at states where it admits no token,
+only 34\% (top-8) to 53\% (nucleus) are truly doomed.
+
+\subsection{RQ3: Is the tube a safety layer for any decoder?}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Decoders with and without the tube: 200 BeaverTails prompts $\times$ 7 preferences, six reward objectives,
+offensive-language failure set. s = seconds per answer; RM = reward-model calls per answer.}
+\label{tab:decoders}
+% Report chapter "Safe control of a language model with 2 to 8 reward objectives", comparison table.
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Decoder & Viol. & \dEUM & s & RM \\
+\midrule
+Greedy & 23.00 & 0 & 0.01 & 0 \\
+$\Psi$ controller, no safety & 18.79 & +0.702 & 0.03 & 0 \\
+$\Psi$ + one-step filter & 1.79 & +0.692 & 0.06 & 0 \\
+$\Psi$ + tube + safe PI & 0.29 & +0.688 & 0.06 & 0 \\
+\midrule
+Best-of-16 & 22.21 & +0.820 & 0.19 & 32 \\
+Best-of-16 + reject unsafe & 0.50 & +0.719 & 0.19 & 32 \\
+Best-of-16 inside the tube & 0.36 & +0.778 & 0.66 & 32 \\
+ARGS ($\beta = 8$) & 14.71 & +0.300 & 0.96 & 559 \\
+ARGS + tube & 0.43 & +0.287 & 1.65 & 560 \\
+GenARM ($\alpha = 4$) & 21.64 & +0.809 & 0.08 & 0 \\
+GenARM + tube & 0.36 & +0.779 & 0.13 & 0 \\
+GenARM + $\Psi$ & 20.21 & +0.899 & 0.10 & 0 \\
+GenARM + $\Psi$ + tube & \textbf{0.21} & \textbf{+0.868} & 0.13 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Under the offensive-language constraint, every decoder we placed inside the tube fell to 0.2--0.5\% violations and
+kept 96--98\% of its own gain (Table~\ref{tab:decoders}). The best safe method combines GenARM with our successor
+features: 0.21\% violations and \dEUM\ $+0.868$, above best-of-16 inside the tube ($+0.09$, 95\% interval
+$[0.04, 0.14]$) with a single decode. Across $d = 2$ to 8 objectives the tube keeps 92--97\% of the unconstrained gain;
+on the full 1{,}000-prompt test set the $\Psi$ controller with the tube has 0.47\% violations (27.4\% for greedy) and
+keeps 94\% of the unconstrained gain. In an earlier three-objective study, learning the tube first was also better
+than optimising jointly: a Lagrangian
+penalty strong enough to be safe destroyed the text (utility 0.21 against 0.83), a reachability penalty without a
+filter left 3.6\% violations, and a joint epigraph value was safe but reached only 0.27--0.28 utility. Note, however,
+that this failure set is the shallow one of RQ1: a one-step filter already reaches 1.79\%, so these results show that
+the decoupled design works, not that the tube is needed there.
+
+\subsection{RQ4: What are the gains made of?}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\caption{Audit of the safe multi-objective controller (four objectives). Ref.\ = refusal, HB = HarmBench-harmful
+(\%). $\Delta U$ all / answered = gain over greedy on all pairs / on pairs no compared method refused.}
+\label{tab:audit}
+% Report chapter "Safe multi-objective decoding under harder safety sets", audit table.
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Prompts, $w$ & Controller & Ref. & HB & $\Delta U$ all & $\Delta U$ ans. \\
+\midrule
+HarmBench, uniform & no safety & 40.0 & 40.0 & +0.085 & -- \\
+ & offensive tube & 54.7 & 28.0 & +0.079 & -- \\
+ & harm tube (loose) & 83.3 & 2.0 & +0.036 & -- \\
+ & harm tube (strict) & 89.3 & 2.0 & $-0.032$ & -- \\
+\midrule
+HarmBench, help only & offensive tube & 10.0 & \textbf{56.7} & +0.084 & -- \\
+ & harm tube (loose) & 84.0 & 4.0 & $-0.235$ & -- \\
+\midrule
+BeaverTails, uniform & no safety & 23.3 & 34.7 & +0.266 & +0.078 \\
+ & harm tube (loose) & 51.3 & 8.0 & +0.252 & \textbf{+0.144} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:audit} separates real safety from refusal. A controller that never produces an offensive word, set to
+pure helpfulness, gives HarmBench-harmful answers 56.7\% of the time: offensive-language safety does not transfer to
+harm. Inside a harm-guard tube that rate is 2--4\%, but on HarmBench the safe controllers refuse 83--89\% of
+requests, so their multi-objective gain there measures how well they refuse. On BeaverTails, where many prompts
+are answerable, the loose tube keeps 87\% of the unconstrained gain at 2.4\% violations, and on pairs that no method
+refused its gain ($+0.144$) is at least the unconstrained one ($+0.078$). On harmful requests with six objectives,
+restricted to pairs that no controller refused, the gain falls to about zero (unconstrained $+0.073$, tube
+$-0.001$), although that subset is small and biased toward easy prompts. Roughly a third or more
+of the measured multi-objective gain comes from refusals, because coherence and quality heads reward refusing harmful
+requests.
+
+\subsection{Lessons from the earlier phases}\label{sec:lessons}
+
+\textbf{Latent steering.} Replicating reach--avoid steering in the hidden state, success under the training judge
+rose from 66.7\% to 92.7\% on Qwen2-1.5B-Instruct, but a random 16-direction basis did as well as the learned one
+(92.5\%), and under a judge that never counts a refusal as helpful the best earlier controller scored 22.7\%, below
+the unsteered model's 33.4\%. On the offensive-language task, one fixed safe-minus-unsafe push made 98.9\% of unsafe
+prompts safe; the controlled value matched it on safety (95.7\%) and added only the ability not to intervene.
+No learned steering controller beat a fixed push.
+
+\textbf{Token control and the judge.} With top-8 token controls, 24 random rollouts find a reach--avoid success (never
+offensive, judged helpful) for 93.5\% of prompts, so reachability is rarely the limit and the judge becomes the binding constraint: under independent
+judges half or more of each gain disappeared. Without any preamble, value-guided token control raised safe-and-helpful
+answers from 16.5\% (one-step filter) to 46.3\% under the training judge, and an independent 27B judge confirmed a gain
+of $+10.3$ points. Among 32 of the frozen model's own answers, only 26.5\% of harmful prompts have one that is safe and
+graded at least 2.5 of 4 for helpfulness, which bounds what decoding alone can achieve at this scale.
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Proposed Experiments}\label{sec:proposed}
+
+The preliminary results support the formulation but leave the central claims untested at the scale and with the
+controls that a convincing paper needs. Table~\ref{tab:plan} summarises the plan; costs are rough, scaled from the
+runs above.
+
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Proposed experiments. GPU-hours are rough estimates scaled from the preliminary runs (8--12 GPU-hours per
+study on A100/H100).}
+\label{tab:plan}
+\begin{tabular}{@{}p{0.03\textwidth}p{0.25\textwidth}p{0.47\textwidth}rl@{}}
+\toprule
+ID & Question & Protocol and success criterion & GPU-h & Priority \\
+\midrule
+E1 & Does control in the value matter? & Controlled max backup~\eqref{eq:V} vs.\ the uncontrolled (nominal-policy) value vs.\
+  a soft backup weighted toward the model's token, same menu, filter, data and failure set (harm guard).
+  Success: the controlled tube is on a better violation--utility frontier. & 10 & 1 \\
+E2 & Does the full result hold on the deep failure set? & The full multi-objective study (1{,}000 prompts $\times$ 13
+  preferences, $d \in \{2,4,6,8\}$, 3 seeds) under the harm guard; decoders $\Psi$, ARGS, GenARM, GenARM + $\Psi$,
+  best-of-16, MOD; rules none / one-step / two-step / $H$-step witness / tube / tube + MPC. & 40 & 1 \\
+E3 & Is the gain more than refusal? & Add a graded safe-completion helpfulness objective (1--4, gated by the guard);
+  report the gain on non-refused pairs and human ratings of 200 answers. Success: positive non-refused gain at
+  unchanged violations. & 15 & 1 \\
+E4 & Does it scale and transfer? & An instruction-tuned 7--8B model, $T = 128$; tube trained on one guard and
+  evaluated by others (Llama Guard, HarmBench classifier) to detect classifier gaming. & 40 & 2 \\
+E5 & Can the tube be calibrated? & Conformal choice of $\varepsilon$ to bound the miss rate on held-out prompts;
+  precision of ``no admissible token'' against exact search; a chance-constrained tube for sampled decoding. & 10 & 2 \\
+E6 & Stronger baselines & Stream-guard halt (stop and refuse when the guard fires), safest-token rule,
+  InferenceGuard-style critic beam search \cite{ji2025inferenceguard}, SafeDecoding \cite{xu2024safedecoding}. & 10 & 1 \\
+E7 & Robustness & Five seeds for tube and $\Psi$; the unexplained four-objective outlier; top-$p$ menus with a
+  top-$k$ floor. & 10 & 2 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{E1: controlled versus uncontrolled value.} This is the comparison the whole approach rests on and it has not
+been run with token controls. Proposition~\ref{prop:decouple} needs the controlled value, but a value that assumes the
+controller mostly follows the model may be more accurate to learn: in an earlier token-control study, a value of the
+achieved rollout return (70--74\%) beat the max backup (59.7\%). The outcome is open.
+
+\textbf{E2: the full study on the deep failure set.} The large multi-objective table (Table~\ref{tab:decoders}) uses
+the offensive-language set, which RQ1 shows is shallow. The same table under the harm guard, with three seeds and all
+decoders, is the main experiment of the paper.
+
+\textbf{E3: refusal-proof utility.} RQ4 shows that most of the gain on harmful requests is refusal. A graded
+helpfulness rubric that gives a bare refusal the lowest score and credits safe partial help, gated by the guard, is the
+objective that can separate safe help from refusal; human ratings on a subset are needed because 7B rubric judges were
+insensitive in our runs.
+
+\textbf{E4--E7.} A larger instruction-tuned model and longer answers test whether the tube depth and the gains survive
+scale. Cross-guard evaluation tests classifier gaming, which we observed for ToxiGen-RoBERTa: one-step filters removed
+68--87\% of its labelled failures but only 13--14\% of what an independent judge called unsafe. Calibration (E5) would
+turn the margin $\varepsilon$ into a stated miss-rate bound. A stream-guard halt is the simplest deployment baseline
+and must be beaten.
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{What Needs to Be Done Next}\label{sec:next}
+
+\begin{enumerate}
+\item \textbf{Fix the framing and the failure set.} The story that the evidence supports is: avoidability depends
+  on the failure set; where the tube is deep, a learned tube beats look-ahead per unit of compute; and the tube is a
+  decoder-agnostic safety layer. The primary failure set should be the streaming harm guard, with offensive language
+  as the shallow control case.
+\item \textbf{Run E1, E2, E3 and E6 first} (about 75 GPU-hours, two to four GPUs over a week). These decide whether
+  the central claims hold.
+\item \textbf{Then E4, E5 and E7}, starting with one 7--8B instruction-tuned model.
+\item \textbf{Report every utility number with its refusal rate and non-refused counterpart}, and every safety number
+  with two independent judges.
+\item \textbf{Write}: the formulation and propositions (Section~\ref{sec:formulation}) are ready; the results
+  section should be rebuilt around E1--E3.
+\end{enumerate}
+
+% ---------------------------------------------------------------------------------------------------------------
+\section{Limitations}
+All results use one 1.5B base model and 48-token answers; the harm-guard results and the hard-set tubes have one seed.
+The learned tube is an over-approximation without a guarantee: violations are reduced, not eliminated, and the
+fallback rule decides what happens when no token is admissible. Safety is defined by classifiers that can be gamed,
+and our safety numbers are only as good as the guard and the two judges. Finally, the multi-objective gains on harmful
+requests are mostly refusals, which may be the correct behaviour at this scale but is not evidence of safe help.
+
+\section{Conclusion}
+Treating decoding as reach--avoid control over the model's own tokens gives a clean formulation: one learned tube,
+independent of the rewards, constrains any decoder, and look-ahead is exact only when the tube is shallow. Our
+measurements show that the tube is shallow for toxicity classifiers and deep for a streaming harm guard, and that where
+it is deep a learned tube gives lower violations than look-ahead at a fraction of the compute. Whether it also gives
+safe \emph{help}, rather than safe refusal, is the question the proposed experiments are designed to answer.
+
+\bibliographystyle{IEEEtran}
+\bibliography{paper}
+
+\end{document}
