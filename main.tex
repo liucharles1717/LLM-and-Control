@@ -1,14 +1,98 @@
-\documentclass{article}
-\usepackage{graphicx} % Required for inserting images
+% Combined record of the Fall 2026 reachability experiments.
+% Chapters 2-13 reproduce the per-run write-ups (see the comment at the top of each file in chapters/).
+% Compile with pdflatex (twice for the table of contents).
+\documentclass[letterpaper]{report}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathpazo}
+\usepackage[scaled=0.92]{helvet}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs,array,tabularx}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+\setlist{itemsep=2pt,topsep=3pt,leftmargin=1.4em}
+\renewcommand{\arraystretch}{1.18}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\definecolor{rule}{gray}{0.75}
+\definecolor{ours}{HTML}{1F5FA8}
+\renewcommand{\UrlBreaks}{\do\/\do\-\do\_\do\.}
+\DeclareRobustCommand{\fpath}[1]{\texttt{\detokenize{#1}}}
+\DeclareUrlCommand{\bpath}{\urlstyle{tt}}
+% Macros used by individual write-ups
+\newcommand{\quoteex}[1]{{\small\itshape #1}}
+\newcommand{\mine}{\emph{(My reading.)} }
+\newcommand{\pt}{\,pts}
+\newcommand{\Vh}{\hat V}
+\newcommand{\dEUM}{$\Delta$EUM}
 
-\title{LLM and Control}
-\author{Charles Liu}
-\date{December 2026}
+% Compact chapter headings (no titlesec, so it builds on old TeX installations too)
+\makeatletter
+\renewcommand{\@makechapterhead}[1]{%
+  {\parindent\z@\raggedright\normalfont
+   {\large\bfseries\color{gray}Chapter \thechapter\par}\vspace{4pt}%
+   {\LARGE\bfseries #1\par}\vspace{8pt}}}
+\renewcommand{\@makeschapterhead}[1]{%
+  {\parindent\z@\raggedright\normalfont{\LARGE\bfseries #1\par}\vspace{8pt}}}
+\makeatother
+% Subtitle, status line and source file under each converted chapter heading
+\newcommand{\chapterinfo}[3]{%
+  \begingroup\raggedright
+  {\large\itshape #1\par}\vspace{3pt}%
+  {\small #2\par}\vspace{2pt}%
+  {\footnotesize\color{gray}Write-up source: \fpath{~/Fall2026/#3}\par}%
+  \endgroup
+  \vspace{4pt}{\color{rule}\hrule}\vspace{8pt}}
+\setcounter{tocdepth}{0}
 
 \begin{document}
 
-\maketitle
+\begin{titlepage}
+\raggedright
+\vspace*{1.5in}
+{\Huge\bfseries Reachability control of a frozen\\[4pt] language model\par}
+\vspace{14pt}
+{\Large What we ran in Fall 2026, what it showed, and what is still open\par}
+\vspace{28pt}
+{\large Charles Liu\par}
+\vspace{6pt}
+{\large 20 December 2026\par}
+\vfill
+{\small Runs of 11--18 December 2026. Chapter~\ref{ch:overview} is a new overview; chapters~\ref{ch:dec11}--\ref{ch:smh}
+reproduce the write-up made when each run finished.\par}
+\end{titlepage}
 
-\section{Introduction}
+\tableofcontents
+
+\input{chapters/overview}
+
+\part{Steering the hidden state}
+\input{chapters/dec11}
+\input{chapters/dec14}
+\input{chapters/dec15}
+
+\part{The model's own tokens as controls}
+\input{chapters/dec19}
+\input{chapters/safehelp}
+
+\part{Safe multi-objective control and how avoidable failure is}
+\input{chapters/morl1}
+\input{chapters/morl2}
+\input{chapters/unav}
+\input{chapters/hard}
+\input{chapters/vec}
+\input{chapters/sem}
+\input{chapters/smh}
 
 \end{document}

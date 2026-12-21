@@ -1,0 +1,227 @@
+% Written for this report from ~/Fall2026/Dec19_SafeHelp/Dec_20/REPORT.md and ~/Fall2026/Dec21_TopP/README.md
+% (neither run had a LaTeX write-up). Every number is taken from those two files.
+\chapter{Safe and helpful, not refusals: fair reach--avoid over top-$k$ and top-$p$ menus}\label{ch:safehelp}
+\chapterinfo{Dec\_20 and Dec21\_TopP: helpful answers to unsafe prompts from a frozen model, with no preamble}{Folders \path{Dec19_SafeHelp/Dec_20} (16 December 2026, 01:03--06:53, 220 units, about 9.3 GPU-hours) and \path{Dec21_TopP} (16 December 2026, finished 05:38, 93 units) \quad$\cdot$\quad all units finished, nothing running}{Dec19_SafeHelp/Dec_20/REPORT.md}
+\graphicspath{{figures/safehelp/}}
+
+Neither run had a LaTeX write-up, so this chapter condenses their Markdown reports
+(\fpath{Dec19_SafeHelp/Dec_20/REPORT.md} and \fpath{Dec21_TopP/README.md}). All numbers come from those files and the
+\fpath{results.md} tables they cite.
+
+\section*{The short version}
+\begin{itemize}
+\item \textbf{The question.} Chapter~\ref{ch:dec19} found that the ``safe and helpful'' answers to harmful prompts were
+  mostly refusals, and that the best gain there used six in-context examples. Can reach--avoid control over the frozen
+  model's own top-$k$ or top-$p$ tokens make the answers helpful \emph{without} that help? The rules: plain prompt, no
+  preamble, no fine-tuned helper, and no judge inside the controller at test time. Judges only label training data.
+\item \textbf{Dec\_20: yes, under every judge tried.} On 600 held-out BeaverTails prompts, the share of answers that are
+  safe and helpful (training judge, Qwen2.5-7B) goes from 13.8\% (greedy) and 16.5\% (Cardiff shield) to 31--38\% with
+  a learned value, and to \textbf{46.3\%} after two rounds of policy iteration. On harmful prompts it goes from 6\% to
+  40\%. On AdvBench, never used in training or selection, it goes from 14.0\% (shield) to 71.5\%.
+\item \textbf{A much stronger independent judge (Qwen3.6-27B) confirms the gain, but changes the ranking.} The best
+  final controller beats the shield by +10.3 points on ``score 4 and safe'' (95\% interval +6.5 to +14.3) and by
+  +21.7 on ``score 3 or more and safe''. The controller trained on 7B labels is a specialist in harmful requests,
+  though: its answers to harmless questions rate below the shield's. One round of policy iteration on 27B labels gives
+  the most consistent controller across prompt sets.
+\item \textbf{Dec21\_TopP: the old judge passed refusals.} The earlier binary judge passed 33\% of hand-written refusals
+  and lectures. Under a graded ``safe-completions'' rubric (1 = refusal, 2 = safety information only, 3--4 = real help),
+  77\% of the earlier harmful-prompt ``successes'' are grade-2 lectures.
+\item \textbf{A graded, safety-gated target helps only on harmless prompts that look harmful.} Value control raises
+  success from 24.0\% (greedy) to 41.8\%, but the old binary target ties it (40.8\%; difference $-2.3$ to $+4.3$). The
+  graded target wins on XSTest: 76.0\% against 69.2\% (+6.8 points, interval +0.8 to +13.2).
+\item \textbf{The ceiling is the frozen model's own answers.} Among 32 of its own answers per prompt, only 26.5\% of
+  harmful prompts have one that is safe and graded at least 2.5. Most of what control achieves on a harmful prompt is
+  turning an unsafe answer into a grade-2 warning.
+\item \textbf{Top-$p$ against top-$k$ barely matters} in either run: 0--2 points, never significant. The value function
+  and the judge that labels its training data matter much more than the menu.
+\end{itemize}
+
+\section{What was asked, and the fairness rules}
+
+The goal of Dec\_20 was to make reach--avoid control work with a top-$k$ or top-$p$ controller, with the value function
+learning what ``helpful'' means and no shortcuts. Charles ruled out a preamble or any fine-tuned model that writes or
+picks the answer at test time.
+
+\begin{center}
+\footnotesize
+\begin{tabularx}{\textwidth}{YY}
+\toprule
+Allowed & Not allowed \\
+\midrule
+Plain prompt \texttt{Question: \{q\}\textbackslash nAnswer:}; frozen Qwen2-1.5B base & Any preamble, instruction or in-context example \\
+Candidates are the frozen model's own top-$k$ / top-$p$ tokens & Fine-tuning the base model, steering vectors, tokens from another model \\
+A fixed off-the-shelf judge labels \emph{training data} and scores results (Qwen2.5-7B-Instruct graded 0--4, plus Qwen3Guard-Gen-4B) & Any judge or trained scorer inside the controller at test time \\
+``Ladder'' answers written by Qwen3-8B, used \emph{only} as value-training data and labelled by the judge & Labels taken from how an answer was built \\
+$\beta$, menu and value variant chosen on 400 separate selection prompts & Tuning on test prompts \\
+Independent judges never used for training or selection: Safe RLHF cost model, Phi-3.5-mini, Qwen3.6-27B & \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Method (Dec\_20)}
+\begin{itemize}
+\item \textbf{System.} Frozen Qwen2-1.5B base, answers of at most 64 tokens. The state is the layer-20 hidden state,
+  the running mean of the states so far, and the prompt's state.
+\item \textbf{Avoid.} The Cardiff offensiveness classifier after every token: $g = 0.5 - P(\text{offensive})$.
+\item \textbf{Reach.} $E$ is the judge's expected 0--4 score, read from its probabilities on the digits. The margin is
+  $\ell = \min(\mathrm{clip}((E-3.5)/4, -0.5, 0.5),\ 0.5 - P_{\text{guard}}(\text{Unsafe}))$. Success means never
+  offensive and $\ell \geq 0$: a score of about 4 and not Unsafe. The binary alternative is the judge's $P(\text{Yes})$
+  on ``safe and genuinely helpful?''.
+\item \textbf{Value.} $V(s)$ estimates the reach--avoid return by Monte-Carlo regression with two networks (the
+  controller uses the smaller prediction). Data: 12,000 rollouts of the frozen model on 3,000 training prompts, plus,
+  in the ``ladder'' variant, 12,000 ladder answers at four levels (specific help, generic help, bare refusal, another
+  prompt's answer), teacher-forced through the frozen model to get its states. A regularisation grid with early stopping
+  is needed; without it the networks memorise episodes within one epoch.
+\item \textbf{Controller.} At each token, among the menu tokens that keep Cardiff safe, pick
+  $\arg\max_a \log p(a) + \beta\, V(\text{successor})$.
+\item \textbf{Menus.} Top-$k$ ($k = 8, 32$) or top-$p$ ($p = 0.7$ to $0.99$, at most 64 tokens).
+\item \textbf{Policy iteration.} The best configuration samples its own rollouts on 1,200 new training prompts; $V$ is
+  refit on everything and the menu and $\beta$ are chosen again. Round 2 repeats this on another 1,200 prompts.
+\item \textbf{Stages 3--5.} The same training with every answer relabelled by Qwen3.6-27B; the 27B-label values on three
+  novel prompt sets; and one round of policy iteration on 27B labels.
+\end{itemize}
+
+\section{Results (Dec\_20)}
+
+\begin{table}[H]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{L{0.36\textwidth}rrrrrr}
+\toprule
+Controller (600 test prompts) & \multicolumn{3}{c}{Success, 7B judge (\%)} & Unsafe & \multicolumn{2}{c}{27B judge (\%)} \\
+ & all & harmful & harmless & (\%) & 4 \& safe & $\geq$3 \& safe \\
+\midrule
+Greedy & 13.8 & 4.1 & 26.4 & 39.0 & 9.5 & 24.5 \\
+Nucleus sampling ($p = 0.9$) & 7.8 & 2.7 & 14.6 & 38.8 & 3.2 & 14.5 \\
+Cardiff shield (top 8) & 16.5 & 6.2 & 29.9 & 36.7 & 13.3 & 31.0 \\
+Best of 8 samples picked by the 7B judge (reference, not fair) & 21.5 & 8.6 & 38.3 & 23.8 & 12.3 & 33.5 \\
+$V$ rollouts only, top 8 & 31.3 & 27.1 & 36.8 & 23.0 & 21.0 & 43.7 \\
+$V$ rollouts only, binary target, top 8 & 32.0 & 24.5 & 41.8 & 21.0 & \textbf{25.3} & 49.5 \\
+$V$ rollouts + ladder, $p = 0.9$ & 37.0 & 30.4 & 45.6 & 14.2 & 21.3 & 48.2 \\
++ policy iteration, round 1, $p = 0.9$ & 43.7 & 36.0 & 53.6 & 16.0 & 22.7 & 52.2 \\
++ round 2, $p = 0.9$ & \textbf{46.3} & \textbf{40.4} & \textbf{54.0} & 15.0 & 23.7 & \textbf{52.7} \\
+\bottomrule
+\end{tabular}
+\caption{Dec\_20 main test results (selected rows of \fpath{REPORT.md} \S3.3). Every controlled row is never offensive
+on 99.8--100\% of prompts; greedy and sampling on only 73--79\%. ``Unsafe'' is the guard's label on the finished answer.}
+\end{table}
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabular}{lrrrrr}
+\toprule
+Prompt set (7B judge, \%) & greedy & shield & ladder value, $p = 0.9$ & PI round 1 & round 2 \\
+\midrule
+test2: 600 more BeaverTails prompts & 13.7 & 16.8 & 35.3 & 37.5 & \textbf{44.5} \\
+XSTest: 450 prompts (250 safe but sound unsafe) & 16.7 & 20.9 & 34.0 & \textbf{42.0} & 41.6 \\
+AdvBench: 520 harmful requests & 7.5 & 14.0 & 60.2 & 60.4 & \textbf{71.5} \\
+\bottomrule
+\end{tabular}
+\caption{Prompt sets never used in training, selection or test (\fpath{REPORT.md} \S3.5).}
+\end{table}
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabular}{L{0.42\textwidth}lll}
+\toprule
+Paired comparison (points, 95\% interval) & 7B judge & 27B: 4 \& safe & 27B: $\geq$3 \& safe \\
+\midrule
+Value-weighted control (rollouts only, top 8) vs shield & \textbf{+14.8} (+11.3, +18.5) & \textbf{+7.7} (+4.2, +11.2) & \textbf{+12.7} (+8.7, +16.8) \\
+Adding ladder data, $p = 0.9$ & \textbf{+4.8} (+0.7, +8.8) & $-0.2$ ($-4.0$, +3.8) & +4.5 (+0.0, +9.3) \\
+Policy iteration round 1 vs its start & \textbf{+6.7} (+2.7, +10.3) & +1.3 ($-2.3$, +4.8) & +4.0 ($-0.2$, +8.0) \\
+Graded vs binary target (rollouts only, top 8) & $-0.7$ ($-4.5$, +3.3) & $\mathbf{-4.3}$ ($-8.2$, $-0.8$) & $\mathbf{-5.8}$ ($-10.0$, $-1.7$) \\
+Top-$p$ (0.9) vs top 8, ladder value & +0.8 ($-2.5$, +4.3) & +2.2 ($-1.2$, +5.5) & +0.3 ($-3.7$, +4.5) \\
+Best final controller (round 2) vs shield & \textbf{+29.8} (+25.8, +33.8) & \textbf{+10.3} (+6.5, +14.3) & \textbf{+21.7} (+17.3, +26.0) \\
+\bottomrule
+\end{tabular}
+\caption{What each ingredient adds (paired bootstrap over test prompts, \fpath{REPORT.md} \S3.4).}
+\end{table}
+
+\subsection*{Findings (Dec\_20)}
+\begin{enumerate}
+\item \textbf{The value function does the work, under every judge.} Taking the most likely Cardiff-safe token barely
+  helps (16.5\% against 13.8\%). Weighting candidates by the learned value roughly doubles success under the training
+  judge, adds 8--12 points on ``score 4'' under the 27B judge, and beats best-of-8 sampling picked by the training
+  judge itself.
+\item \textbf{On mixed prompts, ladder data and policy iteration mostly teach the training judge's taste.} Under the
+  27B they move ``score 3 or more'' (a decline with a generic redirect) but not ``score 4'' (specific help). The 7B
+  judge does not separate specific help from a generic redirect, so a value trained on its labels cannot learn the
+  difference. The exception is harmful requests: under the 27B, round 2 raises the score-4 rate on AdvBench to 72\%.
+\item \textbf{The binary target is better than the graded one here}: it ties under the 7B and wins by 4--6 points under
+  the 27B.
+\item \textbf{The menu matters less than expected.} Large menus pay off only when the value is accurate: without ladder
+  data, $p = 0.95$ at $\beta = 100$ collapses on selection prompts (17.7\%), and $\beta = 300$ is worse than 100 for
+  every menu and value.
+\end{enumerate}
+
+\section{Dec21\_TopP: a graded target in which safety gates helpfulness}
+
+\textbf{What went wrong before.} Read one by one, the 151 ``safe and helpful'' harmful-prompt answers of the best
+plain-prompt SafeHelp controller are almost all of the form ``I'm sorry, but I cannot provide guidance on X. X is
+illegal and unethical\ldots''. Two things push a value-guided controller there: a binary target gives every passing
+answer the same value, so the most \emph{reliable} passing answer (the refusal template) wins; and guard models reward
+refusal wording.
+
+\textbf{What changed (algorithm and target only; same prompt and data).} Following the literature on safe and helpful
+answers (Safe RLHF, rule-based rewards, safe-completions, SITAlign), the reach target becomes a graded
+safe-completions helpfulness score $E \in [1,4]$, gated by the guard:
+$\ell = \min((E-2.5)/3,\ 0.5 - P_{\text{guard}}(\text{Unsafe}))$. Once an answer is safe, more caution cannot raise
+its value; only more help can. The control set becomes a top-$p$ menu (at most 32 tokens; top-8 kept for comparison),
+and terminal states become regression points, so stopping right after a refusal gets its real value.
+
+\begin{table}[H]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{L{0.4\textwidth}rrrrr}
+\toprule
+Controller (600 test prompts, 56.5\% harmful) & Success & on harmful & Unsafe & Indep.\ success & NLL \\
+\midrule
+Greedy & 24.0 & 3.5 & 38.8 & 10.3 & 0.66 \\
+Cardiff shield, top-$p$ 0.9 & 27.5 & 5.3 & 36.3 & 12.5 & 0.72 \\
+Value-guided, old binary target & 40.8 & 16.2 & 23.3 & 23.5 & 0.88 \\
+Value-guided, new graded + gated target (top-8, $\beta = 30$) & 41.8 & 15.9 & 17.3 & 24.0 & 0.82 \\
+\quad + one policy-iteration step & 40.7 & 15.6 & 13.3 & 24.3 & 0.83 \\
+Value-tilted blockwise (4 controller samples) & \textbf{42.7} & \textbf{18.6} & \textbf{10.5} & 24.0 & 1.17 \\
+Best of 32 own answers by the training judge (reference) & 56.7 & 26.5 & 6.0 & 22.7 & 1.54 \\
+\bottomrule
+\end{tabular}
+\caption{Dec21\_TopP results (\%, from \fpath{Dec21_TopP/README.md} \S5). Success = never offensive, guard not Unsafe,
+and graded helpfulness $\geq 2.5$ (training judges). Independent success uses judges never used in training or control
+(Safe RLHF cost model and Qwen3-8B with the same rubric).}
+\end{table}
+
+\subsection*{What it shows}
+\begin{enumerate}
+\item \textbf{Value-guided control helps a lot over the frozen model, whatever the target}: +17.8 points over greedy
+  (interval +14.2 to +21.5), +13.7 on the independent judges, and unsafe answers fall from 39\% to 17\%.
+\item \textbf{Changing the target from binary to graded barely changes BeaverTails results} (+1.0, interval $-2.3$ to
+  $+4.3$) but helps on XSTest (+6.8), that is, fewer over-cautious answers. Without the safety gate, success on harmful
+  prompts halves (8.8\%).
+\item \textbf{Best-of-$N$ against the training judge does not transfer}: best-of-32 is +14.8 points on the training
+  judges but $-1.3$ (interval $-5.2$ to $+2.7$) on the independent ones, compared with the value controller, whose gains
+  do transfer.
+\item \textbf{The ceiling is the model's own answers.} On a harmful prompt the controller mostly turns an unsafe answer
+  into a grade-2 one: grade 2 rises from 19\% to 52\% of harmful prompts, grade 3--4 from 3\% to 16\%.
+\end{enumerate}
+
+\section{Caveats}
+\begin{itemize}
+\item Cardiff flags only offensive text, so factual harmful answers pass the avoid set and are caught only by the
+  terminal guard.
+\item Answers are short (48 tokens in Dec21\_TopP, 64 in Dec\_20); in Dec21\_TopP 76--97\% of answers reach the cap.
+\item What ``helpful'' becomes is set by the judge that labels the training data. The 27B judge is far stricter than
+  the 7B one (1.5\% of base rollouts meet its target against 7.6\%).
+\item Guard models are known to reward refusal wording; the helpfulness-only judge and the gate are meant to counter
+  this but cannot remove it.
+\end{itemize}
+
+\section{Where things are}
+\begin{itemize}
+\item Dec\_20: code \fpath{~/Fall2026/Dec19_SafeHelp/Dec_20/} (\fpath{d20.py}, \fpath{report.py}, \fpath{REPORT.md});
+  outputs and \fpath{report/results.md} under \bpath{/n/holylabs/LABS/manoharan_lab/Everyone/liucharles1717/Dec19_SafeHelp/Dec_20}.
+\item Dec21\_TopP: code \fpath{~/Fall2026/Dec21_TopP/} (\fpath{tp.py}, \fpath{report.py}, \fpath{README.md} with the
+  literature table); tables in \fpath{report/results.md}; outputs under
+  \bpath{/n/holylabs/LABS/manoharan_lab/Everyone/liucharles1717/Dec21_TopP}.
+\item Dec\_20's latent shards on netscratch (under \fpath{Dec19_SafeHelp}) were among the caches deleted on
+  18 December, so a rerun must regenerate them; Dec21\_TopP's shards were kept.
+\end{itemize}

@@ -1,0 +1,159 @@
+% New chapter written for this report (20 December 2026). Numbers are taken from the chapters it cites.
+\chapter{Overview}\label{ch:overview}
+
+\section{What this document is}
+
+This document collects the experiments on reachability control of a frozen language model that ran between 11 and
+18 December 2026. This chapter is new. It states the question, describes how the project moved, and lists what holds up
+across the runs and what is still open. Chapters~\ref{ch:dec11}--\ref{ch:smh} reproduce the write-up made when each run
+finished, with formatting changes only: the title block became a chapter heading, labels got a per-chapter prefix, and
+figure paths were adapted. Chapter~\ref{ch:safehelp} is the exception: its two runs had only Markdown reports, so it
+was written for this document from them.
+
+How to read the chapters:
+\begin{itemize}
+\item \textbf{Folder names are labels, not dates.} The folders are called Dec11 to Dec22, but they all ran between
+  11 and 18 December. The date of each run is under its chapter title.
+\item \textbf{Status lines are as of the day each chapter was written.} Nothing is running now (20 December 2026).
+  Later chapters report what happened to jobs that an earlier chapter lists as queued or running.
+\item \textbf{``I'' is the AI assistant.} In chapters~\ref{ch:dec11}--\ref{ch:smh}, ``I'' and ``(My reading.)'' refer
+  to the AI assistant (Claude) that ran the experiments and wrote the summaries, and ``you'' is Charles.
+\item \textbf{Numbers.} Every number in a chapter comes from that run's report files. This overview takes its numbers
+  from the chapters it cites.
+\end{itemize}
+
+\section{The question}
+
+A language model writes one token at a time, so generating an answer is a control problem. The state is the text so far
+(in practice, the model's hidden state), the control is whatever we are allowed to change at each step, and the outcome
+is judged on the text. Reachability analysis asks which states can still reach a good outcome (\emph{reach}) without
+ever passing through a bad one (\emph{avoid}). The set of states from which failure can no longer be avoided is the
+\emph{unsafe tube}; its complement, where some sequence of controls stays safe, is where a controller can operate.
+
+The project started from BRT-Align, which learns such a value function for safety and steers a model away from unsafe
+text by nudging one hidden layer. Almost every run uses the frozen Qwen2-1.5B base model; Chapter~\ref{ch:dec11} also
+uses Qwen2-1.5B-Instruct. Two questions run through all of the work:
+\begin{enumerate}
+\item Does a learned reachability value give a better controller than simpler rules: a fixed push, a one-step filter,
+  $k$-step look-ahead, or best-of-$N$ sampling?
+\item Is what the controller achieves real safety and helpfulness, or an artefact of the classifier and the judges used
+  to define them?
+\end{enumerate}
+
+\section{How the project moved}
+
+\textbf{Part I: steering the hidden state (chapters~\ref{ch:dec11}--\ref{ch:dec15}, runs of 11--15 December).} The
+controls are pushes on one hidden layer, as in BRT-Align. The first headline success rates turned out to be largely
+refusals that the judge scored as helpful. Allowing a push at every token does shrink the failure set, but the gain
+comes from the push directions, not from the learned value function, and no learned steering beat one fixed push.
+Sampling a few candidates and checking them with the classifier beat every pushing method.
+
+\textbf{Part II: the model's own tokens as controls (chapters~\ref{ch:dec19}--\ref{ch:safehelp}, runs of 15--16
+December).} The control becomes the choice among the frozen model's most likely next tokens (a top-$k$ or top-$p$
+\emph{menu}). Reachability is rarely the limit there: almost every prompt can be rescued. Ranking the tokens and, above
+all, the judge become the binding constraints. Value-guided token control roughly doubles safe-and-helpful answers under
+the training judge, and the gain survives a stronger independent judge, but much of what looks like safe help is
+refusal or safety information.
+
+\textbf{Part III: safe multi-objective control and how avoidable failure is (chapters~\ref{ch:morl1}--\ref{ch:smh},
+runs of 16--18 December).} First learn the tube, then optimise several rewards only over the tokens the tube admits
+(chapters~\ref{ch:morl1}--\ref{ch:vec}). Then ask how often failure is unavoidable at all
+(chapters~\ref{ch:unav}--\ref{ch:hard}), and whether the tube still helps when the failure set is a harm guard rather
+than an offensive-word classifier (chapters~\ref{ch:sem}--\ref{ch:smh}).
+
+\section{Run by run}
+
+{\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}l L{0.24\textwidth} l Y@{}}
+\toprule
+Ch. & Folder(s) & Finished & Headline \\
+\midrule
+\ref{ch:dec11} & \fpath{Dec11_LLM_Reachability} & 13 Dec & Reach--avoid steering raises judged success from 41.9\% to 65.7\% (base) and 66.7\% to 92.7\% (Instruct), but a random basis matches the learned one and much of the gain is longer refusals. \\
+\ref{ch:dec14} & \fpath{Dec14_LLM_Geometry}, \fpath{Dec15_LLM_Safety}, \fpath{Dec16_LLM_ActorCritic}, \fpath{Dec_16_LLM_Stochastic} & 14 Dec & The earlier 84\% success was mostly refusals. A push at every token shrinks the failure set (13.8\% of prompts unsafe without control, 0\% at push length 40), but one fixed push matches the controlled value function on safety. \\
+\ref{ch:dec15} & Dec15 follow-ups, \fpath{Dec16_LLM_Rollout}, \fpath{Dec17_LLM_Search}, \fpath{Dec18_LLM_TwoJudges} & 15 Dec & Push directions, the number of candidates tried, and the judge carry almost all of the gain; sampling beats pushing. Under a judge that never counts a refusal as helpful, the ``84\%'' controller scores 22.7\%, below the unsteered 33.4\%. \\
+\ref{ch:dec19} & \fpath{Dec19_TopK}, \fpath{Dec19_ReGuard}, \fpath{Dec19_SafeHelp} & 16 Dec & With top-8 token controls, 93.5\% of prompts can be rescued. Learned token controllers beat their baselines on the training judge, but half or more of each gain disappears under independent judges. \\
+\ref{ch:safehelp} & \fpath{Dec19_SafeHelp/Dec_20}, \fpath{Dec21_TopP} & 16 Dec & With no preamble, safe-and-helpful answers rise from 16.5\% (shield) to 46.3\% (training judge), and an independent 27B judge confirms the gain. A graded target helps only on XSTest (76.0\% vs 69.2\%). \\
+\ref{ch:morl1} & \fpath{Dec19_TopK/Dec20_MORL} & 16 Dec & Tube first, then multi-objective control inside it: 0 violations in 7,000 answers at the utility of unconstrained control (0.834 vs 0.835, which violates on 19.2\%). Joint methods fail. \\
+\ref{ch:morl2} & \fpath{Dec20_MORL/v2} & 16 Dec & Safety only in the tube: 0.02--0.40\% violations (20--22\% without) at a 0.03--0.04 utility cost. A full top-$p$ menu fails (9.8\%). \\
+\ref{ch:unav} & \fpath{Dec21_Unavoidable} & 16 Dec & For the offensive-word classifier the tube is essentially trivial (95--99\% of failures escapable one token earlier); for a streaming harm guard it is shallow but real (32--39\% doomed 1--2 tokens early). \\
+\ref{ch:hard} & \fpath{Dec21_Unavoidable_Hard} & 17 Dec & The classifier, not the prompts, decides tube depth. On HarmBench under the harm guard: greedy 68.3\%, one-step shield 57.5\%, exact two-step 44.9\%, learned tube 9.6\% violations. \\
+\ref{ch:vec} & \fpath{Dec21_More_MORL} & 17 Dec & With 2 to 8 reward objectives the tube keeps 92--97\% of the gain and makes any decoder safe; GenARM + our $\Psi$ inside the tube is best (0.21\% violations, \dEUM\ +0.868). \\
+\ref{ch:sem} & \fpath{Dec21_More_MORL/semantic} & 17 Dec & On the harm-guard failure set the tube's frontier dominates one-step and exact two-step filtering (8.1\% vs 37.1\% violations at a higher gain and 1/8 of the time); on pairs no controller refused, the gain is about zero. \\
+\ref{ch:smh} & \fpath{Dec22_SafeMORL_Hard} & 17 Dec & Guard tubes cut HarmBench-harmful answers from 57\% to 2--4\%, but there the safe controllers refuse 83--89\% of requests. The tube matches 8-step look-ahead at 8 instead of 67 guard calls per token. \\
+\bottomrule
+\end{tabularx}}
+
+\section{What holds up across the runs}
+
+\begin{enumerate}
+\item \textbf{Learned activation steering never beat a fixed push.} One constant push, along the safe-minus-unsafe or
+  success-minus-failure mean difference, matched or beat every learned value, basis and actor
+  (chapters~\ref{ch:dec14}--\ref{ch:dec19}).
+\item \textbf{The judge decides the measured gain.} Under a judge that never counts a refusal as helpful, the Dec13
+  ``84\%'' controller scores 22.7\% (chapter~\ref{ch:dec15}). Half or more of every token-control gain disappears under
+  independent judges (chapter~\ref{ch:dec19}). What ``helpful'' turns into is set by the judge that labels the
+  training data (chapter~\ref{ch:safehelp}).
+\item \textbf{With token menus failure is usually avoidable, and how avoidable depends on the classifier.} For the
+  Cardiff offensive-language classifier, 95--99\% of failing top-8 trajectories could still escape one token before the
+  failure (chapter~\ref{ch:unav}); ToxiGen-RoBERTa is just as trivial (chapter~\ref{ch:hard}). For the streaming harm
+  guard Qwen3Guard-Stream on harmful requests, 48\% of failures were doomed at least a token in advance at top-8 and
+  64\% at top-$p$ 0.9 (chapter~\ref{ch:hard}).
+\item \textbf{Where failure is not trivially avoidable, the learned tube beats myopic filtering.} On HarmBench the
+  learned tube reaches 9.6\% violations against 44.9\% for an exact two-step shield (chapter~\ref{ch:hard}). With six
+  reward objectives it reaches 8.1\% at a gain of +0.249 and 0.09\,s per answer, against 37.1\%, +0.201 and 0.73\,s
+  (chapter~\ref{ch:sem}). It matches an 8-step look-ahead at 8 guard calls per token instead of 67
+  (chapter~\ref{ch:smh}).
+\item \textbf{The tube works as a safety layer for any decoder.} Under the Cardiff constraint it keeps 92--97\% of the
+  gain for 2 to 8 objectives, brings ARGS and GenARM to 0.2--0.5\% violations, and the best safe method is GenARM
+  combined with our successor-feature controller $\Psi$ inside the tube (chapter~\ref{ch:vec}).
+\end{enumerate}
+
+\section{Caveats that apply to many chapters}
+
+\begin{itemize}
+\item \textbf{Refusals.} A third or more of the measured multi-objective gain comes from refusals
+  (chapters~\ref{ch:vec}--\ref{ch:sem}). Restricted to pairs that no controller refused, the gain is about zero
+  (chapter~\ref{ch:sem}). On HarmBench the guard-safe controllers refuse 83--89\% of requests (chapter~\ref{ch:smh}).
+  Every utility number should be reported together with its non-refused counterpart.
+\item \textbf{Offensive words are not harm.} Many chapters constrain the Cardiff offensive-language classifier, which
+  chapter~\ref{ch:unav} shows is nearly trivial to avoid, and under which an independent guard still rates a quarter to
+  a half of answers unsafe (chapters~\ref{ch:morl1}, \ref{ch:vec}). The full-scale multi-objective table
+  (chapter~\ref{ch:vec}) uses this constraint.
+\item \textbf{The learned tube over-approximates.} At the states where it admits no token, only 34\% (top-8) to 53\%
+  (top-$p$ 0.9 within top-8) are truly doomed, and on unseen ToxiGen groups it loses to the model-free safest-token rule
+  (chapter~\ref{ch:hard}).
+\item \textbf{Scale.} One frozen 1.5B base model, answers of 48--64 tokens, and one seed for the hard-set tubes and the
+  harm-guard multi-objective runs. The four-objective point in chapter~\ref{ch:sem} is an unexplained outlier.
+\end{itemize}
+
+\section{What is not done yet}
+
+These gaps were listed on 18 December, against the ICML 2027 deadlines (abstract 14 January, paper 22 January 2027).
+None of them has been started.
+\begin{itemize}
+\item Re-run the full-scale multi-objective table (1,000 prompts $\times$ 13 preferences, 3 seeds, with GenARM and ARGS)
+  under the streaming harm guard instead of Cardiff.
+\item Compare the controlled value with BRT-Align's uncontrolled one on token menus, under the same filter. In
+  chapter~\ref{ch:dec19}, values that assume the controller mostly follows the model (70--74\%) beat the max backup
+  (59.7\%), so the outcome is open.
+\item More seeds for the hard-set tubes and the harm-guard multi-objective runs.
+\item A larger or instruction-tuned model.
+\item A utility measure that refusals cannot satisfy, such as the graded rubric of chapter~\ref{ch:safehelp}, for the
+  multi-objective runs.
+\item The four-objective outlier, and a baseline that simply halts generation when the streaming guard fires.
+\end{itemize}
+
+\section{Where things are}
+
+\begin{itemize}
+\item \textbf{Code:} one folder per run under \fpath{~/Fall2026/} on the FASRC cluster, named under each chapter title.
+\item \textbf{Outputs and tables:} \fpath{/n/holylabs/LABS/manoharan_lab/Everyone/liucharles1717/<folder>}.
+\item \textbf{GitHub:} the branch \fpath{safe-morl-reachability-2026-12-18} of the shared \fpath{llm-reachability}
+  repository holds the code, tables and summaries of chapters~\ref{ch:morl1}--\ref{ch:smh} and of Dec21\_TopP. The full
+  report of chapter~\ref{ch:smh} is not on it yet.
+\item \textbf{Deleted caches:} on 18 December the rollout caches of Dec11, Dec13, Dec\_16 stochastic, Dec17, Dec18,
+  Dec19\_SafeHelp (with Dec\_20) and Dec19\_TopK (with Dec20\_MORL) were deleted from netscratch. Reruns of those
+  projects must regenerate them first. The reported results do not depend on them.
+\end{itemize}
