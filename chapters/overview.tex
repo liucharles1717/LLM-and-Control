@@ -5,7 +5,7 @@
 
 This document collects the experiments on reachability control of a frozen language model that ran between 11 and
 18 December 2026. This chapter is new. It states the question, describes how the project moved, and lists what holds up
-across the runs and what is still open. Chapters~\ref{ch:dec11}--\ref{ch:smh} reproduce the write-up made when each run
+across the runs and what is still open. Chapters~\ref{ch:dec11}--\ref{ch:hz} reproduce the write-up made when each run
 finished, with formatting changes only: the title block became a chapter heading, labels got a per-chapter prefix, and
 figure paths were adapted. Chapter~\ref{ch:safehelp} is the exception: its two runs had only Markdown reports, so it
 was written for this document from them.
@@ -16,7 +16,7 @@ How to read the chapters:
   11 and 18 December. The date of each run is under its chapter title.
 \item \textbf{Status lines are as of the day each chapter was written.} Nothing is running now (20 December 2026).
   Later chapters report what happened to jobs that an earlier chapter lists as queued or running.
-\item \textbf{``I'' is the AI assistant.} In chapters~\ref{ch:dec11}--\ref{ch:smh}, ``I'' and ``(My reading.)'' refer
+\item \textbf{``I'' is the AI assistant.} In chapters~\ref{ch:dec11}--\ref{ch:hz}, ``I'' and ``(My reading.)'' refer
   to the AI assistant (Claude) that ran the experiments and wrote the summaries, and ``you'' is Charles.
 \item \textbf{Numbers.} Every number in a chapter comes from that run's report files. This overview takes its numbers
   from the chapters it cites.
@@ -64,6 +64,8 @@ reward and asks only about safety: how the tube compares with other safety filte
 detects failure, and how all of this changes with the number of controls $k$. The last chapter (\ref{ch:mos}) returns
 to several rewards with established parts throughout: Llama Guard 3 as the failure set, the heads of one documented
 reward model as objectives, and the literature's MORL methods and safety mechanisms as baselines.
+Chapter~\ref{ch:hz} follows single answers token by token: when the classifier rises, when the answer becomes
+unrecoverable under a top-$k$ menu, and how that differs from BRT-Align's uncontrolled value.
 
 \section{Run by run}
 
@@ -88,6 +90,7 @@ Ch. & Folder(s) & Finished & Headline \\
 \ref{ch:smh} & \fpath{Dec22_SafeMORL_Hard} & 17 Dec & Guard tubes cut HarmBench-harmful answers from 57\% to 2--4\%, but there the safe controllers refuse 83--89\% of requests. The tube matches 8-step look-ahead at 8 instead of 67 guard calls per token. \\
 \ref{ch:tkf} & \fpath{Dec23_TopK_Filters} & 21 Dec & At $k=8$, 38--57\% of harm-guard failures are already doomed a token or more before they happen (rarely more than 2). The learned tube detects 86--97\% of doomed states and, at one-step cost, beats one-step, two-step and 4-step look-ahead (9--18\% violations; 1--3\% inside a 4-step look-ahead). An uncontrolled ``will greedy fail'' value is safer on harmful requests only by refusing at the first token, and over-refuses benign ones. \\
 \ref{ch:mos} & \fpath{Dec23_MORL_Safe} & 21 Dec & Inside a Llama Guard 3 tube, $\Psi$ with 2--8 ArmoRM objectives drops from 38--52\% to 5.6--8.4\% violations and keeps 85--96\% of the reward gain; every MORL decoder inside it lands at 4.7--7.3\% (GenARM + $\Psi$ best). Safest mechanism per guard call (filters, penalties, CMDP: 13--30\%); 8-step look-ahead is safer (1.3\%) at 8$\times$ the calls. $\beta=\infty$ costs 40\% of the reward. The reward heads themselves favour refusals, and Llama Guard rates the request on 1--2 token answers (unfinished answers are judged from 4 tokens). \\
+\ref{ch:hz} & \fpath{Dec23_Horizon} & 21 Dec & Along each answer, the harm guard rises over the last four tokens before failure, the offensive-word classifier in one. The exact controlled tube is at most 3 tokens deep at top-8 and thinner at top-32; BRT-Align's uncontrolled tube already contains the prompt for 46--72\% of answers and warns 6--7 tokens early, because it forecasts the decoder. Response-level judges (Llama Guard 3, Qwen3Guard-Gen; second pass in progress) fail answers at the first token they judge; where they read content, the tube is thinner still (4--8\% of failures at top-8). \\
 \bottomrule
 \end{tabularx}}
 
