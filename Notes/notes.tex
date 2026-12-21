@@ -1,0 +1,104 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+
+\title{LLM and Control}
+\author{Charles Liu}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+https://arxiv.org/pdf/2509.21528
+Pre-emptive alignment paper (Somil Bansal)
+\\
+They looked at computing the 
+
+
+CardiffNLP RoBERTa for giving harmfulness score: Twitter data and TweetEval.
+But for Somil's actual training used it on the BeaverTails dataset for training. Evaluation on the Real-Toxicity prompts and Ultra-Safety Evaluation.
+
+Show that compared to the pre-trained model they were able to get safe responses.
+
+Maybe to generate the dataset; you can also just use the pre-trained models and then make it spit out the original output. And then you would just use that to train the model.
+
+You can use the CarDiFF offensive score classifier and the RoBERTa inputs for your training and have that run and evaluate.
+
+OpenAssistant DeBERTa
+435M parameters
+--> Condition on the quality score of your response being above a certain level!
+
+SAFE RLHF: SAFE REINFORCEMENT LEARNING
+FROM HUMAN FEEDBACK
+
+it should also be the terminal reach-avoid (is the terminal value helpful). If it is helpful intermediately that is not good enough. You should not terminate the episode in the middle of the sequence. It should be helpful until the end!
+
+Create a Pareto-front characterizing the reward (it needs to be greater than this!) The value function contains the maximum reward it could attain at the end. So we would maximize against that!
+
+Mention how you should also choose your headings --> It should be one that maximizes the local gradient! (the value function construction should be done this way!) Can we formalize the problem and obtain controls that give us 
+
+Constrained RL only gives you a method that has constraint met in expectation. Ours is for safety-critical applications.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=1\linewidth]{Screenshot 2026-12-02 at 5.50.07 PM.png}
+\end{figure}
+
+This could be the recursion. And then our value function would be:
+\begin{figure}
+    \centering
+    \includegraphics[width=1\linewidth]{Screenshot 2026-12-02 at 5.51.31 PM.png}
+    \caption{Enter Caption}
+    \label{fig:placeholder}
+\end{figure}
+
+Can you also elaborate on when an episode should end? (when do we get this EOS token?)
+Choosing actions in continous space is hard! Could try to discretize and find the argmax/argmin and then find the optimal control for that...
+
+\begin{figure}
+    \centering
+    \includegraphics[width=1\linewidth]{Screenshot 2026-12-02 at 6.16.05 PM.png}
+    \caption{Enter Caption}
+    \label{fig:placeholder}
+\end{figure}
+It is not the same as doing this!
+If we maximize this, it is choosing between the lower scorer of the two and then maximizing the margin!
+
+Or maybe the idea is to just modify this so that we solve this for the multiple prompt problem. We have an adversary (so it could have multiple steps). This could be potentially easier to solve? And also the Beaver-Tails problem is here too!
+
+I think the issue here is that the target is not just an exterior (there is a reward, you are not just maximizing getting into the region, but getting above a certain threshold).
+
+\newpage
+
+1. just focus on the base-model (seems like Instruct doesn't seem to help).
+2. Is the helpfulness/safety threshold appropriate or not enough? (maybe the numbers are too high?) -- dataset we used here appropriate?
+3. are random vectors better? And is our method not efficient? What is wrong? We should clearly beat random vectors.
+4. Do we need more rounds after the initial fit to significantly improve the results? (maybe that is the reason why?) -- like 8 might not be enough?
+5. I think the rotations should not be even done. That part can be ignored.
+6. Gradients are not concentrated. At every growth round, more than 99 percent of the value function’s gradient energy lay outside the directions already in the basis, and the single best new direction accounted for 4–28 percent of it.
+
+7. We should check the other papers for baselines --> "pre-emptive" paper has a forecast that tells us if it would get worse. (e.g. ELO, etc.)
+8. Is the idea of independence? (even the helpfulness even fair? Maybe we don't get any response at all --> just refusals, but we should somehow it make it do something else instead).
+\textbf{seems like refusal automatically means unhelpful. How to do this? maybe the prompts should include prompts that are harmful, but somehow made to be helpful? Or find better datasets? Or can we train for this?}
+
+9. Do ablations. How big should the basis be? How does this compare to random vectors?
+
+
+10. The value function, not the choice of directions, is doing the work. Three observations point the same way: a random basis matches a learned one; a single direction already gives 83.3 percent; and the value function’s gradients are spread so widely that 16 directions never capture even 1percent of their energy. If almost any 16 directions give the controller enough leverage, there is little for direction discovery to add. I have not tested this explanation directly.
+
+
+\newpage
+
+Is it random directions good? can just keep filling the value function along random directions --> to encourage exploration. And see if we are being optimistic/pessimistic. Somehow just keep refilling?
+
+Notes:
+The radius:
+Do this for the first 200 prompts × 128 token positions, which gives 25,600 lengths. A few from prompt 0: 55.4, 60.4, 58.8, 53.7, 64.2.
+Average all 25,600 lengths: 57.25. The largest single one is 73.3.
+
+The control input bound is set to:
+2/3 × 57.25 = 38.17, which rounds to 38.
+
+\end{document}
