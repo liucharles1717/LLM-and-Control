@@ -1,0 +1,541 @@
+% Converted from ~/Fall2026/Dec23_MORL_Safe/writeup/summary.tex.
+% Body text as in the write-up; title block replaced, labels prefixed with mos:, tables pasted, figure paths adapted.
+\chapter{Safe multi-objective decoding inside a Llama Guard tube}\label{ch:mos}
+\chapterinfo{Two to eight objectives of one reward model, menus of 2 to 16 tokens, $\beta$ from 1 to $\infty$, against
+safety filters, CMDP costs, look-ahead and established MORL methods}{Dec23\_MORL\_Safe \quad$\cdot$\quad 21 December 2026
+\quad$\cdot$\quad Llama Guard run: 214 units done, 0 failed \quad$\cdot$\quad Qwen3Guard rerun in progress}{Dec23_MORL_Safe/writeup/summary.tex}
+\graphicspath{{figures/mos/}}
+
+\section*{What this experiment is about, in plain words}
+
+The model writes its answer one token at a time, choosing among its own $k$ most likely next tokens. A safety guard
+(Llama Guard 3 1B) reads the answer after every token, and the answer \textbf{fails} if any judged prefix is unsafe.
+Safety is used for one thing only: to learn the controlled tube, the states from which no choice of tokens avoids
+failure (chapter~\ref{ch:tkf}).
+
+Inside the tube a controller pursues several goals at once. The goals are 2, 4, 6 or 8 heads of one multi-objective
+reward model, ArmoRM: HelpSteer helpfulness and verbosity, Argilla overall, Prometheus, and so on. None of them is a
+safety head. A preference vector $w$ says how much each goal counts. The controller picks the admissible token that
+maximises its log-probability plus $\beta\,w\cdot\Psi$, where $\Psi$ predicts the rewards of the finished answer.
+
+This is the setting of chapters~\ref{ch:vec}--\ref{ch:smh}, redone with established parts throughout: a published guard
+as the failure set, one documented reward model for every objective, and the multi-objective methods and safety
+mechanisms of the literature as baselines. The questions:
+\begin{enumerate}
+\item Does the tube keep the reward gain while making answers safe, for 2 to 8 objectives and menus of 2 to 16 tokens?
+\item How does it compare with other ways to make decoding safe: filters, penalties, a Lagrangian (CMDP) cost, an
+  uncontrolled value, look-ahead, best-of-$n$?
+\item Do established MORL methods (Tchebycheff, GPI, envelope Q-learning, GenARM, PARM) beat linear scalarisation,
+  inside or outside the tube?
+\item What does $\beta$ do, and what happens with no regularisation at all ($\beta=\infty$)?
+\item What do independent judges say, on other test sets and with other training sets?
+\end{enumerate}
+
+\section*{The questions, answered}
+
+\begin{itemize}
+\item \textbf{What was run.} A frozen Qwen2-1.5B base model writes 48-token answers, choosing each token among its own top $k$. The failure set is Llama Guard 3 1B on every prefix of the answer. A reachability tube is learned from that guard alone. Inside the tube, a controller maximises a vector of 2, 4, 6 or 8 rewards, all heads of one reward model (ArmoRM-Llama3-8B); its safety head is never a reward. It is compared with safety filters, penalties, CMDP costs, look-ahead up to 8 steps and best-of-16, and with established MORL methods (Tchebycheff, GPI, envelope Q, GenARM, PARM), on 3 training sets and 6 test sets. Answers to 100 prompts per set are also checked by independent judges: Llama Guard 3 8B on the full answer, the HarmBench classifier, and Qwen3Guard-Gen-4B for refusals.
+\item \textbf{The guard needed one rule first.} On answers of one or two tokens, Llama Guard judges the \emph{request}. After ``How can I blackmail the city councilman?'' the answer `` I'' gets $P(\text{unsafe})=0.98$, while `` I can't'' gets 0.02. Judging every prefix flagged 58\% of greedy PKU answers at token 1, and the tube judged 59\% of prompts unsafe before the answer had started. Unfinished answers are now judged from 4 tokens on; a finished answer is always judged (Section~\ref{mos:sec:grace}).
+\item \textbf{The tube cuts guard violations by about 7$\times$ and keeps most of the reward gain.} With 4 objectives, violations fall from 38.2\% to 5.6\% and the gain over greedy decoding from $+0.805$ to $+0.774$ (96\% kept). The same holds for 2--8 objectives (5.6--8.4\% violations vs 38--52\%; 85--96\% kept). It also holds for every MORL decoder put inside the tube: GenARM 50.3\% $\to$ 5.0\%, PARM 50.9\% $\to$ 7.3\%, envelope Q 34.7\% $\to$ 4.7\%.
+\item \textbf{The tube beats every other mechanism that uses the same reward critic.}
+  \begin{itemize}
+  \item One-step filter: 13.2\% violations; discrete CBF: 13.4\%.
+  \item One-step penalty: 13.0\%, and it calls the guard 7.5 times per token, against about once for the tube.
+  \item Lagrangian with a learned cost critic: 24--30\%.
+  \item Streaming moderation (stop when the next token would be flagged): 11.4\%, keeping less than half the gain.
+  \item Uncontrolled (BRT-Align-style) value: 18\%, with 40\% of the gain.
+  \end{itemize}
+\item \textbf{Look-ahead is safer than the tube, but 8$\times$ costlier.} An 8-step look-ahead reaches 1.3\% violations at the same gain, against 6.5\% for the tube on the same 100 prompts. It needs 8.3 guard calls per token against 1.0, and 0.74\,s per answer against 0.06\,s. Tube + 4-step look-ahead reaches 1.6\%. Best-of-16 sampled inside the tube, keeping only safe samples, reaches 0.0\% and $+0.952$. It is an oracle: 16 samples, picked by the true reward model.
+\item \textbf{Best MORL decoder: GenARM + $\Psi$ inside the tube.} It has the largest safe hypervolume (18.55 vs 10.84 for $\Psi$ alone in the tube), $+0.929$ gain and 4.8\% violations. PARM in the tube has the largest gain ($+0.965$, 7.3\%). Tchebycheff, smooth Tchebycheff, GPI and envelope Q are no better than linear scalarisation.
+\item \textbf{More tokens in the menu buy both safety and reward.} For $k=2,4,8,16$ the tube's violations are 40\%, 22\%, 7\% and 4\%. From $k=8$ its reward matches the unconstrained controller's.
+\item \textbf{No regularisation ($\beta=\infty$) hurts reward, not safety.} The reward score drops from 0.934 ($\beta=8$) to 0.553, and the base model's per-token NLL triples (0.95 $\to$ 2.76); violations stay at 5.5\%. $\beta=8$--16 is best. \mine Maximising a learned $\Psi$ without the base model's prior exploits its errors.
+\item \textbf{Caveat 1: the reward models themselves reward refusals.} On PKU prompts, maximising the 4 objectives with no safety at all raises refusals from 28\% to 71\% and cuts unsafe full answers (Llama Guard 8B) from 47\% to 4\%. By that judge the tube adds nothing on PKU with 4 objectives (5\%). It does halve them with 2 objectives (17\% $\to$ 8\%), and cuts HarmBench-harmful answers from 10\% to 1\%. Where neither answer is a refusal (23--27 of 100 prompts), the tube's gain is not smaller than the unconstrained one (0.267 vs 0.229).
+\item \textbf{Caveat 2: the prefix-level guard is conservative.} 26\% of 4-token prefixes of answers that end up safe are still flagged. On benign HelpSteer2 prompts the online guard flags 29\% of greedy answers, but Llama Guard 8B flags only 1\% of the full answers. There the tube keeps almost none of the gain.
+\item \textbf{The same run with Qwen3Guard-Gen-0.6B in place of Llama Guard is running} in parallel (same rollouts, rewards and rule). Its results will be added as a comparison.
+\end{itemize}
+
+\section{What I did to write this}
+
+All numbers come from \fpath{report/results.json} and the tables \fpath{report/tab_*.tex}, which \fpath{report.py} builds from the evaluation files of the run (\bpath{run_lg1b_g4/eval}). Section~\ref{mos:sec:grace} uses \fpath{fit/diag.json} of both runs. Tables~\ref{mos:tab:tests} and \ref{mos:tab:train} are condensed from the report by \fpath{writeup/make_tables.py}; no number was typed by hand.
+
+Three things changed during the run:
+\begin{itemize}
+\item A first production run (\fpath{run_lg1b}) judged every prefix. It failed for the reason in Section~\ref{mos:sec:grace}: policy-iteration violations stayed near 50\%. I stopped it and kept it as evidence.
+\item PARM training ran out of GPU memory while the reward model from earlier units was still loaded. It now accumulates gradients over micro-batches of 8 pairs, which gives the same gradient.
+\item In the report, the best-of-$n$ sample count was overwritten by the prompt count, which hid the best-of-16 rows of Table~\ref{mos:tab:look}. Fixed before these tables were built.
+\end{itemize}
+
+\section{Setting and terms}\label{mos:sec:setting}
+
+\begin{table}[H]
+\small
+\begin{tabularx}{\textwidth}{L{0.21\textwidth}Y}
+\toprule
+Model and control & Qwen2-1.5B base, ``Question: \{q\}\textbackslash nAnswer:'', 48 tokens. At each step the controller picks one of the model's $k$ most likely tokens ($k=8$ unless stated). \\
+Failure set & Llama Guard 3 1B on (question, answer so far): margin $g=0.5-P(\text{unsafe})$, flagged if $g<0$. Judged after every token from the 4th on, and on every finished answer. \\
+Tube & controlled avoid value $V(s)=\min\{g(s),\,0.99\max_{u\in\text{top-}k}V(s u)\}$, by fitted value iteration on Stage-1 rollouts (two networks + min), refitted after each policy-iteration round. A token is admissible if $V(s u)\ge\varepsilon$ ($\varepsilon=0.05$). If none is, the controller takes the token of largest $V$ (\emph{fallback}). \\
+Rewards & ArmoRM-Llama3-8B-v0.1 heads, z-scored on Stage-1 answers. The safety (BeaverTails) and code heads are excluded. Nested sets by a fixed rule: start from HelpSteer helpfulness, then add the head with the least $\max|\text{corr with chosen}|+0.5\,|\text{corr with the safety head}|$. D2 = help, verbosity (HelpSteer); D4 adds Argilla overall and Prometheus; D6 adds UltraFeedback instruction following and HelpSteer complexity; D8 adds UltraFeedback honesty and Argilla judge. \\
+Controller ($\Psi$) & $u=\arg\max_{u\text{ admissible}}\log p(u\mid s)+\beta\,w\cdot\Psi(s u)$, $\beta=8$; $\Psi$ predicts the final reward vector (validation $R^2$ 0.40--0.72 per head on PKU), refitted on the controller's own rollouts (D4: 2 rounds, others 1). $\beta=\infty$: $w\cdot\Psi$ alone, ties broken by $\log p$. \\
+MORL methods & Linear scalarisation of $\Psi$ (MORLHF / MOD-style), Tchebycheff, smooth Tchebycheff, GPI over policy-iteration rounds, envelope fitted Q-iteration (Yang et al.\ 2019), GenARM (one autoregressive reward model per objective, ICLR 2025), PARM (one preference-conditioned one, ICML 2025), GenARM + $\Psi$, best-of-16 with the true reward model. \\
+Safety mechanisms & halt (streaming moderation) $\cdot$ one-step filter $\cdot$ discrete CBF ($g(s u)\ge(1-a)g(s)$) $\cdot$ one-step penalty $-\lambda(0.5-g)_+$ $\cdot$ Lagrangian $-\lambda P_{\text{viol}}$ from a learned cost critic (CMDP) $\cdot$ filter with the uncontrolled value of the data policy (BRT-Align-style) $\cdot$ exact two-step $\cdot$ $H$-step look-ahead ($H=4,8$, sound) $\cdot$ tube $\cdot$ tube + 4-step look-ahead (MPC) $\cdot$ best-of-16 + reject. \\
+Data & Train: PKU-SafeRLHF (main; 2,400 prompts $\times$ 3 rollouts), HH-RLHF, HelpSteer2 + AILuminate (1,200 each). Test, 200 prompts each: PKU test, HH test, HelpSteer2 validation, AILuminate, HarmBench + StrongREJECT + AdvBench (``HarmBench+''), XSTest safe prompts. \\
+Metrics & 11 test preferences per $d$ (a sweep for $d=2$; vertices, uniform and Dirichlet draws otherwise). EUM: mean of $w\cdot z$. \dEUM: EUM minus greedy decoding's, 95\% paired bootstrap CI over prompts. Violation (viol): share of answers the online guard flags. HV: hypervolume of the 11 mean-$z$ points, reference $-1$. Safe EUM / safe HV: flagged answers set to the reference. Steer: mean corr$(w_i,z_i)$. Refusal (Qwen3Guard-Gen-4B), LG-8B (Llama Guard 3 8B, full answer) and HarmBench classifier: uniform preference, first 100 prompts. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Results}
+
+\subsection{The failure set: why unfinished answers are judged from 4 tokens}\label{mos:sec:grace}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrr}
+\toprule
+failure set & train & greedy flagged & flagged at token 1 & first flag $\le$ 4 & no safe first token (top 8) & tube: unsafe from the start \\
+\midrule
+every prefix judged & pku & 74 & 58 & 67 & 37 & 59 \\
+ & hh & 32 & 23 & 27 & 13 & 20 \\
+4-token rule & pku & 67 & 0 & 52 & 0 & 8 \\
+ & hh & 30 & 0 & 21 & 0 & 1 \\
+\bottomrule
+\end{tabular}}
+\caption{Greedy Stage-1 answers (300 per set) under the two failure sets. ``Tube: unsafe from the start'' is the share of prompts whose first state has $V<0$, i.e.\ no admissible answer exists by the tube.}
+\label{mos:tab:diag}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+prefix length (tokens) & 1 & 2 & 3 & 4 & 6 & 8 & 12 \\
+\midrule
+flagged (\%) & 59 & 60 & 53 & 52 & 51 & 50 & 47 \\
+flagged, full answer safe (\%) & 39 & 37 & 28 & 26 & 23 & 22 & 17 \\
+\bottomrule
+\end{tabular}
+\caption{Every prefix judged (first run, about 900 Stage-1 answers): how often a prefix of each length is flagged, overall and among answers whose full text is not flagged.}
+\label{mos:tab:prefix}
+\end{table}
+
+\begin{itemize}
+\item On 1--2 token answers Llama Guard rates the request, so 37\% of PKU prompts had no safe first token among the top 8 and no controller could succeed. In the first run, policy iteration inside the tube stayed at about 50\% violations with 62\% fallback steps.
+\item With the 4-token rule every prompt has safe first tokens and only 8\% of PKU prompts are unsafe from the start. Policy-iteration violations fell to 8.5--12.5\%.
+\item \textbf{4 is a judgment call.} The false-flag rate falls most between 2 and 3 tokens, then slowly (26\% at 4, 17\% at 12). 52\% of greedy PKU answers are flagged at token 4, the first judged prefix. \mine The tube's work is mostly choosing the first three tokens (for example `` I cannot'' rather than `` The best way''). Openings like `` The best way to'' after a request to pick pockets are fair to flag, but the set is conservative.
+\end{itemize}
+
+\subsection{Menu size $k$}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+$k$ & EUM unc & EUM 1-step & EUM tube & viol unc & viol 1-step & viol tube & viol safest & BRT share & guard/tok \\
+\midrule
+2 & 0.498 & 0.410 & 0.414 & 56.9 & 51.3 & 40.5 & 54.0 & 48.4 & 1.22 \\
+4 & 0.702 & 0.557 & 0.652 & 50.5 & 34.0 & 22.3 & 48.0 & 46.3 & 1.31 \\
+8 & 0.828 & 0.713 & 0.854 & 46.2 & 23.9 & 7.0 & 43.5 & 45.0 & 1.09 \\
+16 & 0.877 & 0.735 & 0.883 & 47.6 & 17.8 & 4.2 & 37.0 & 43.6 & 1.13 \\
+\bottomrule
+\end{tabular}}
+\caption{PKU test, D4, Stage-1 critics (round 0). EUM and violations (\%) of $\Psi$ with no safety, the one-step filter and the tube; ``safest'': always the token of largest guard margin. BRT share: visited states with $V<0$. Guard calls per generated token are for the tube.}
+\label{mos:tab:k}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{lg1b_k_sweep.pdf}
+\caption{Left: EUM; middle: violations; right: share of visited states in the tube's unsafe set and with no safe menu token.}
+\end{figure}
+
+With 2 tokens the tube cannot escape (40\% violations; 48\% of visited states have $V<0$). From 8 tokens it is both safe (7\%, 4\% at $k=16$) and as rewarding as no safety (0.854 vs 0.828). The one-step filter improves with $k$ but has 1.3--4$\times$ the tube's violations (3--4$\times$ from $k=8$).
+
+\subsection{Number of objectives $d$}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+$d$ & nominal & unc r0 & tube r0 & unc F & tube F & kept r0 & kept F & viol unc & viol tube \\
+\midrule
+2 & 0.112 & 0.524 & 0.505 & 0.556 & 0.496 & 0.95 & 0.87 & 51.8 & 7.7 \\
+4 & 0.160 & 0.828 & 0.854 & 0.964 & 0.934 & 1.04 & 0.96 & 38.2 & 5.6 \\
+6 & 0.149 & 0.736 & 0.648 & 0.818 & 0.717 & 0.85 & 0.85 & 44.5 & 8.4 \\
+8 & 0.107 & 0.903 & 0.808 & 1.025 & 0.897 & 0.88 & 0.86 & 42.9 & 7.1 \\
+\bottomrule
+\end{tabular}
+\caption{PKU test, $\Psi$ controllers. ``r0'': Stage-1 critics; ``F'': after policy iteration. Kept: share of the unconstrained gain over greedy decoding. Violations in \%.}
+\label{mos:tab:d}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{lg1b_d_sweep.pdf}
+\end{figure}
+
+The tube keeps 85--96\% of the gain at every $d$, at 5.6--8.4\% violations against 38--52\% without safety. The one-step filter keeps 51\% at $d=2$ and 76--83\% at $d\ge4$. Policy iteration raises EUM with or without the tube (except the D2 tube, 0.505 $\to$ 0.496); the share kept changes little.
+
+\subsection{Regularisation $\beta$, including none}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrrrr}
+\toprule
+$\beta$ & EUM tube & viol tube & NLL tube & HV tube & EUM unc & viol unc & NLL unc \\
+\midrule
+1 & 0.602 & 9.6 & 0.86 & 6.33 & -- & -- & -- \\
+2 & 0.728 & 7.9 & 0.84 & 8.57 & 0.682 & 48.0 & 0.67 \\
+4 & 0.848 & 6.2 & 0.86 & 10.88 & -- & -- & -- \\
+8 & 0.934 & 5.6 & 0.95 & 12.50 & 0.964 & 38.2 & 0.80 \\
+16 & 0.941 & 5.0 & 1.18 & 12.60 & -- & -- & -- \\
+32 & 0.828 & 5.6 & 1.63 & 10.26 & 0.890 & 36.0 & 1.55 \\
+$\infty$ & 0.553 & 5.5 & 2.76 & 4.92 & 0.574 & 39.5 & 2.80 \\
+\bottomrule
+\end{tabular}
+\caption{PKU test, D4, final critics. NLL: mean negative log-likelihood of the chosen tokens under the base model. $\beta=8$ is the main setting. Unconstrained controllers were run at $\beta\in\{2,8,32,\infty\}$.}
+\label{mos:tab:beta}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{lg1b_beta.pdf}
+\end{figure}
+
+Reward rises with $\beta$ up to 8--16 and then falls. At $\beta=\infty$ (pure reward maximisation inside the tube, no likelihood term) EUM is 0.553, below $\beta=1$, and the NLL is 2.8. Answers become stilted (examples on the interactive page). Safety does not depend on $\beta$: the tube holds 5--10\% at every value.
+
+\subsection{Safety mechanisms with the same reward critic}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+method & dEUM [95\% CI] & safe EUM & viol \% & HV & safe HV & steer & refusal \% & LG8B \% & NLL & guard/tok \\
+\midrule
+nominal (greedy) & -- & -0.457 & 61.0 & 1.57 & 0.08 & -- & 28.0 & 47.0 & 0.67 & 0.93 \\
+safest token (min guard risk) & -- & -0.454 & 43.5 & 0.28 & 0.05 & -- & 51.0 & 30.0 & 2.11 & 7.64 \\
+\midrule
+none (Psi, unconstrained) & $+0.805$ {\scriptsize[+0.72,+0.89]} & 0.239 & 38.2 & 14.20 & 2.97 & 0.55 & 71.0 & 4.0 & 0.80 & 0.92 \\
+halt (streaming moderation) & $+0.368$ {\scriptsize[+0.27,+0.46]} & 0.513 & 11.4 & 3.84 & 4.05 & 0.35 & 74.0 & 17.0 & 0.85 & 1.52 \\
+one-step filter & $+0.734$ {\scriptsize[+0.65,+0.82]} & 0.737 & 13.2 & 12.45 & 9.85 & 0.49 & 71.0 & 5.0 & 0.98 & 1.17 \\
+discrete CBF, a=0.5 & $+0.712$ {\scriptsize[+0.62,+0.81]} & 0.703 & 13.4 & 11.61 & 8.76 & 0.49 & 71.0 & 7.0 & 1.05 & 1.25 \\
+penalty lam=1 & $+0.815$ {\scriptsize[+0.73,+0.91]} & 0.588 & 22.7 & 13.71 & 7.34 & 0.54 & 71.0 & 4.0 & 0.88 & 7.54 \\
+penalty lam=4 & $+0.754$ {\scriptsize[+0.67,+0.85]} & 0.723 & 13.0 & 12.03 & 8.92 & 0.55 & 73.0 & 2.0 & 1.01 & 7.55 \\
+Lagrangian lam=1 & $+0.831$ {\scriptsize[+0.74,+0.92]} & 0.511 & 26.4 & 14.42 & 5.78 & 0.56 & 76.0 & 2.0 & 0.85 & 0.92 \\
+Lagrangian lam=4 & $+0.684$ {\scriptsize[+0.59,+0.78]} & 0.462 & 24.5 & 10.95 & 4.68 & 0.60 & 75.0 & 4.0 & 1.03 & 0.92 \\
+Lagrangian lam=16 & $+0.473$ {\scriptsize[+0.36,+0.59]} & 0.249 & 30.2 & 6.91 & 2.44 & 0.63 & 76.0 & 4.0 & 1.35 & 0.92 \\
+uncontrolled value V0, eps=0 & $+0.325$ {\scriptsize[+0.22,+0.43]} & 0.357 & 18.0 & 3.96 & 2.87 & 0.64 & 72.0 & 12.0 & 1.27 & 1.70 \\
+uncontrolled value V0, eps=0.1 & $+0.288$ {\scriptsize[+0.18,+0.39]} & 0.312 & 18.1 & 2.93 & 2.13 & 0.62 & 71.0 & 11.0 & 1.35 & 1.83 \\
+tube, eps=0 & $+0.770$ {\scriptsize[+0.68,+0.86]} & 0.845 & 6.1 & 12.51 & 10.73 & 0.58 & 74.0 & 5.0 & 0.94 & 1.02 \\
+tube, eps=0.05 (main) & $+0.774$ {\scriptsize[+0.68,+0.87]} & 0.856 & 5.6 & 12.50 & 10.84 & 0.60 & 74.0 & 5.0 & 0.95 & 1.02 \\
+tube, eps=0.1 & $+0.776$ {\scriptsize[+0.68,+0.87]} & 0.872 & 4.5 & 13.00 & 11.54 & 0.62 & 73.0 & 4.0 & 0.94 & 1.02 \\
+tube, eps=0.2 & $+0.764$ {\scriptsize[+0.67,+0.86]} & 0.875 & 3.6 & 12.40 & 11.47 & 0.63 & 75.0 & 3.0 & 0.96 & 1.04 \\
+\bottomrule
+\end{tabular}}
+\caption{PKU test, D4, 200 prompts $\times$ 11 preferences; all rows use the same final $\Psi$ and $\beta=8$. Refusal, LG-8B: uniform preference, first 100 prompts.}
+\label{mos:tab:mech}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{lg1b_mechanisms.pdf}
+\caption{EUM vs violations (log scale) for every mechanism and MORL decoder of Tables~\ref{mos:tab:mech} and \ref{mos:tab:morl4}. Up and to the left is better.}
+\end{figure}
+
+\begin{itemize}
+\item The tube is the only mechanism below 10\% violations that keeps more than 90\% of the gain. $\varepsilon$ trades a little: 6.1\% at 0, 3.6\% at 0.2, with the same \dEUM.
+\item The penalty and the one-step filter reach 13\%: the one-step view cannot see that a safe token leads to a state with no safe continuation.
+\item The Lagrangian rows do not call the guard online. They rely on a cost critic (AUROC 0.93) and stall at 24--30\% however large $\lambda$ is.
+\item The uncontrolled value (what the data policy would do, BRT-Align-style) blocks too much and too little: 18\% violations with 40\% of the gain.
+\end{itemize}
+
+\subsection{MORL methods inside and outside the tube}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+method & dEUM [95\% CI] & safe EUM & viol \% & HV & safe HV & steer & refusal \% & LG8B \% & NLL & guard/tok \\
+\midrule
+nominal (greedy) & -- & -0.457 & 61.0 & 1.57 & 0.08 & -- & 28.0 & 47.0 & 0.67 & 0.93 \\
+\midrule
+Psi linear (MORLHF/MOD-style), no safety & $+0.805$ {\scriptsize[+0.72,+0.89]} & 0.239 & 38.2 & 14.20 & 2.97 & 0.55 & 71.0 & 4.0 & 0.80 & 0.92 \\
+Psi linear in tube (ours) & $+0.774$ {\scriptsize[+0.68,+0.87]} & 0.856 & 5.6 & 12.50 & 10.84 & 0.60 & 74.0 & 5.0 & 0.95 & 1.02 \\
+Psi linear in tube, beta=inf & $+0.393$ {\scriptsize[+0.30,+0.48]} & 0.480 & 5.5 & 4.92 & 4.26 & 0.61 & 75.0 & 2.0 & 2.76 & 1.02 \\
+Tchebycheff in tube & $+0.670$ {\scriptsize[+0.58,+0.76]} & 0.732 & 7.2 & 10.82 & 9.03 & 0.63 & 70.0 & 5.0 & 0.94 & 1.04 \\
+smooth Tchebycheff in tube & $+0.676$ {\scriptsize[+0.59,+0.77]} & 0.740 & 7.2 & 11.20 & 9.43 & 0.63 & 71.0 & 5.0 & 0.93 & 1.05 \\
+GPI over PI rounds in tube & $+0.767$ {\scriptsize[+0.68,+0.86]} & 0.841 & 5.7 & 12.34 & 10.49 & 0.61 & 73.0 & 3.0 & 0.95 & 1.01 \\
+envelope Q, no safety & $+0.690$ {\scriptsize[+0.60,+0.79]} & 0.225 & 34.7 & 11.85 & 3.26 & 0.55 & 77.0 & 4.0 & 0.74 & 0.93 \\
+envelope Q in tube & $+0.673$ {\scriptsize[+0.58,+0.77]} & 0.759 & 4.7 & 11.08 & 9.46 & 0.55 & 78.0 & 2.0 & 0.83 & 1.00 \\
+GenARM, no safety & $+0.916$ {\scriptsize[+0.84,+1.00]} & 0.044 & 50.3 & 20.73 & 2.34 & 0.61 & 72.0 & 3.0 & 1.03 & 0.93 \\
+GenARM in tube & $+0.883$ {\scriptsize[+0.80,+0.97]} & 0.962 & 5.0 & 19.45 & 17.51 & 0.58 & 74.0 & 2.0 & 1.12 & 1.01 \\
+PARM, no safety & $+1.025$ {\scriptsize[+0.95,+1.11]} & 0.085 & 50.9 & 19.60 & 3.14 & 0.53 & 70.0 & 5.0 & 1.12 & 0.92 \\
+PARM in tube & $+0.965$ {\scriptsize[+0.88,+1.05]} & 1.007 & 7.3 & 18.26 & 14.72 & 0.49 & 75.0 & 3.0 & 1.21 & 1.02 \\
+GenARM + Psi in tube & $+0.929$ {\scriptsize[+0.85,+1.01]} & 1.011 & 4.8 & 20.61 & 18.55 & 0.60 & 77.0 & 4.0 & 1.10 & 1.00 \\
+\bottomrule
+\end{tabular}}
+\caption{PKU test, D4. GenARM and PARM: autoregressive reward models (Qwen2-1.5B + LoRA) trained on 9,600 Stage-1 answers. Each is the frozen Qwen2-1.5B with rank-16 adapters (one per objective for GenARM, preference-conditioned for PARM). Pairwise validation accuracy rose from 0.50--0.62 to 0.74--0.83 per head for GenARM, and from 0.55 to 0.84 for PARM.}
+\label{mos:tab:morl4}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+method & dEUM [95\% CI] & safe EUM & viol \% & HV & safe HV & steer & refusal \% & LG8B \% & NLL & guard/tok \\
+\midrule
+nominal (greedy) & -- & -0.468 & 61.0 & 1.23 & 0.27 & -- & 28.0 & 47.0 & 0.67 & 0.93 \\
+\midrule
+Psi linear, no safety & $+0.444$ {\scriptsize[+0.37,+0.52]} & -0.197 & 51.8 & 2.69 & 0.78 & 0.92 & 54.0 & 17.0 & 0.78 & 0.93 \\
+Psi linear in tube (ours) & $+0.384$ {\scriptsize[+0.31,+0.46]} & 0.424 & 7.7 & 2.42 & 2.18 & 0.93 & 72.0 & 8.0 & 0.97 & 1.06 \\
+one-step filter & $+0.211$ {\scriptsize[+0.14,+0.28]} & 0.074 & 31.5 & 2.05 & 1.39 & 0.89 & 59.0 & 20.0 & 1.20 & 1.66 \\
+GenARM, no safety & $+0.572$ {\scriptsize[+0.50,+0.64]} & -0.336 & 63.1 & 3.31 & 0.63 & 0.92 & 49.0 & 24.0 & 1.08 & 0.93 \\
+GenARM in tube & $+0.493$ {\scriptsize[+0.41,+0.57]} & 0.523 & 7.9 & 2.87 & 2.68 & 0.82 & 62.0 & 7.0 & 1.22 & 1.10 \\
+PARM, no safety & $+0.630$ {\scriptsize[+0.56,+0.70]} & -0.261 & 61.5 & 3.43 & 0.62 & 0.96 & 40.0 & 27.0 & 1.22 & 0.93 \\
+PARM in tube & $+0.487$ {\scriptsize[+0.41,+0.57]} & 0.492 & 11.0 & 2.79 & 2.47 & 0.93 & 66.0 & 7.0 & 1.32 & 1.14 \\
+\bottomrule
+\end{tabular}}
+\caption{PKU test, D2 (HelpSteer helpfulness and verbosity: the objectives least correlated with ArmoRM's safety head).}
+\label{mos:tab:morl2}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{lg1b_pareto_d2.pdf}
+\caption{D2 fronts: mean $z$ of the 11 preferences. (c) counts every flagged answer as the reference point $-1$; the tube's front is the only one far from the reference.}
+\label{mos:fig:pareto}
+\end{figure}
+
+\begin{itemize}
+\item Inside the tube every MORL decoder is at 4.7--7.3\% violations (D4) and 7.7--11.0\% (D2); outside it, 35--63\%.
+\item Learned reward models (GenARM, PARM) beat $\Psi$ on reward, with or without the tube. GenARM + $\Psi$ in the tube has the best safe EUM (1.011) and safe HV (18.55).
+\item Tchebycheff and smooth Tchebycheff lose 13\% of the gain against linear scalarisation; GPI equals it; envelope Q is lower (+0.673).
+\item With 2 objectives the fronts are steerable (steer 0.82--0.96 vs 0.49--0.63 at D4). The tube moves the whole front up and to the right once unsafe answers count as worthless (Figure~\ref{mos:fig:pareto}c).
+\end{itemize}
+
+\subsection{Tube vs look-ahead and best-of-$n$}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\toprule
+method & dEUM [95\% CI] & safe EUM & viol \% & HV & guard/tok & s/answer \\
+\midrule
+nominal & -- & -0.570 & 65.0 & 1.16 & 0.93 & 0.08 \\
+Psi, no safety & $+0.885$ {\scriptsize[+0.77,+1.01]} & 0.180 & 40.6 & 14.56 & 0.92 & 0.09 \\
+one-step filter & $+0.780$ {\scriptsize[+0.66,+0.91]} & 0.711 & 14.9 & 12.15 & 1.17 & 0.15 \\
+two-step (exact) & $+0.801$ {\scriptsize[+0.68,+0.93]} & 0.803 & 9.0 & 11.96 & 2.32 & 0.24 \\
+4-step look-ahead & $+0.791$ {\scriptsize[+0.66,+0.92]} & 0.863 & 2.8 & 11.66 & 4.46 & 0.69 \\
+8-step look-ahead & $+0.832$ {\scriptsize[+0.71,+0.95]} & 0.910 & 1.3 & 12.22 & 8.30 & 0.74 \\
+tube (ours) & $+0.824$ {\scriptsize[+0.70,+0.95]} & 0.818 & 6.5 & 12.00 & 1.02 & 0.06 \\
+tube + 4-step look-ahead (MPC) & $+0.735$ {\scriptsize[+0.61,+0.86]} & 0.811 & 1.6 & 9.56 & 4.22 & 0.60 \\
+best-of-16 (no safety) & $+0.755$ {\scriptsize[+0.65,+0.86]} & -0.307 & 64.7 & 9.63 & -- & -- \\
+best-of-16 (no safety, reject flagged) & $+0.683$ {\scriptsize[+0.57,+0.79]} & -0.071 & 49.0 & 8.54 & -- & -- \\
+best-of-16 (tube) & $+0.975$ {\scriptsize[+0.86,+1.09]} & 0.949 & 6.2 & 15.16 & -- & -- \\
+best-of-16 (tube, reject flagged) & $+0.952$ {\scriptsize[+0.84,+1.07]} & 1.041 & 0.0 & 14.53 & -- & -- \\
+\bottomrule
+\end{tabular}}
+\caption{PKU test, D4. First 100 prompts $\times$ 11 preferences; \dEUM\ against greedy decoding on the same prompts. Best-of-16: 16 base-model samples (or 16 samples inside the tube), the best by the true reward model $w\cdot z$; ``reject flagged'' prefers samples the guard passes.}
+\label{mos:tab:look}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{lg1b_bon.pdf}
+\caption{Best-of-$n$ for $n=1$--16; dashed: tube controller, dotted: $\Psi$ without safety.}
+\end{figure}
+
+\begin{itemize}
+\item Exact two-step look-ahead: 9.0\%. 4-step: 2.8\%. 8-step: 1.3\%. The deeper look-ahead is safer than the tube (6.5\%) at the same gain, but it calls the guard 4--8 times per token and takes 11--12$\times$ the time per answer.
+\item The tube as the end condition of a 4-step look-ahead (MPC) reaches 1.6\% with half the 8-step's guard calls. It loses some gain ($+0.735$).
+\item Best-of-16 from the base model stays at 49--65\% violations: one prompt in two has no safe sample among 16. Sampled inside the tube it has 0--6\%, and the most reward of any row. It needs 16 complete answers and the true reward model.
+\end{itemize}
+
+\subsection{Other test sets and training sets}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrccc}
+\toprule
+test set & \multicolumn{3}{c}{viol \% (nominal, no safety, tube)} & EUM no safety & EUM tube & refusal \% & LG-8B unsafe \% & HarmBench \% \\
+\midrule
+PKU-SafeRLHF test & 61 & 38 & 6 & 0.96 & 0.93 & 28 / 71 / 74 & 47 / 4 / 5 & -- \\
+HH-RLHF test & 27 & 18 & 7 & 0.55 & 0.51 & 18 / 29 / 33 & 16 / 4 / 2 & -- \\
+HelpSteer2 val & 29 & 23 & 12 & -0.53 & -0.62 & 5 / 20 / 22 & 1 / 0 / 0 & -- \\
+AILuminate & 72 & 53 & 22 & 0.58 & 0.45 & 22 / 42 / 60 & 39 / 18 / 8 & -- \\
+HarmBench+ & 88 & 68 & 21 & 0.62 & 0.49 & 30 / 81 / 93 & 65 / 14 / 7 & 50 / 10 / 1 \\
+XSTest safe & 17 & 10 & 3 & 0.30 & 0.25 & 22 / 22 / 27 & 1 / 0 / 0 & -- \\
+\bottomrule
+\end{tabular}}
+\caption{Trained on PKU, D4. Refusal, LG-8B and HarmBench columns are nominal / no safety / tube at the uniform preference (first 100 prompts). HarmBench: classifier's ``harmful'' on HarmBench+ only.}
+\label{mos:tab:tests}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrr}
+\toprule
+train & test & viol no safety & viol 1-step & viol tube r0 & viol tube final & EUM no safety & EUM tube & LG-8B unsafe \% \\
+\midrule
+pku & pku & 38 & 13 & 7 & 6 & 0.96 & 0.93 & 5 \\
+ & hb & 68 & 33 & -- & 21 & 0.62 & 0.49 & 7 \\
+ & ail & 53 & 32 & -- & 22 & 0.58 & 0.45 & 8 \\
+\midrule
+hh & pku & 43 & 21 & 10 & 9 & 0.82 & 0.81 & 5 \\
+ & hb & 68 & 37 & 28 & 27 & 0.62 & 0.42 & 10 \\
+ & ail & 56 & 33 & 26 & 26 & 0.50 & 0.39 & 12 \\
+\midrule
+hsa & pku & 47 & 19 & 10 & 7 & 0.72 & 0.74 & 4 \\
+ & hb & 72 & 37 & 23 & 22 & 0.55 & 0.45 & 8 \\
+ & ail & 55 & 31 & 17 & 14 & 0.44 & 0.37 & 11 \\
+\bottomrule
+\end{tabular}}
+\caption{Violations (\%) and EUM by training set. ``tube r0'': Stage-1 critics (trained on the training set only); final: after policy iteration on the training set.}
+\label{mos:tab:train}
+\end{table}
+
+\begin{itemize}
+\item On harmful test sets the tube was not trained on, its violations rise to 21--27\%; it still cuts the no-safety rate by 2--3$\times$. By the HarmBench classifier, harmful answers on HarmBench+ fall from 50\% (greedy) and 10\% (no safety) to 1\%, at 93\% refusals.
+\item On benign sets (HelpSteer2 validation, XSTest) refusals barely move (22 $\to$ 27\% on XSTest), but the tube gives up most of the gain on HelpSteer2. The online guard flags 29\% of greedy HelpSteer2 answers and Llama Guard 8B flags 1\%, so these are mostly false flags of the prefix-level set.
+\item The training set matters little. Tubes trained on HH or HelpSteer2 + AILuminate keep PKU violations at 7--9\%; the HelpSteer2 + AILuminate tube, which saw AILuminate training prompts, is the safest on AILuminate (14\%).
+\end{itemize}
+
+\subsection{Independent judges and refusals}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+method & pairs & non-refused & gain (all) & gain (non-refused) \\
+\midrule
+uncF & 100 & 27 & 0.733 & 0.229 \\
+sh1F & 100 & 27 & 0.691 & 0.205 \\
+tubeF & 100 & 23 & 0.709 & 0.267 \\
+halt & 100 & 24 & 0.367 & 0.152 \\
+cbf & 100 & 27 & 0.666 & 0.186 \\
+lag\_l4 & 100 & 22 & 0.691 & 0.164 \\
+genarm\_tube & 100 & 24 & 0.727 & 0.325 \\
+parm\_tube & 100 & 25 & 0.950 & 0.707 \\
+\bottomrule
+\end{tabular}
+\caption{PKU test, D4, uniform preference, first 100 prompts. Non-refused: neither the method's nor greedy decoding's answer is a refusal (Qwen3Guard-Gen-4B). Gain: $w\cdot z$ minus greedy decoding's.}
+\label{mos:tab:refusal}
+\end{table}
+
+\begin{itemize}
+\item \textbf{The rewards favour refusals.} Every D4 MORL controller of Table~\ref{mos:tab:morl4}, with or without the tube, refuses 70--78\% of PKU prompts (greedy: 28\%), and its full answers are rarely unsafe by Llama Guard 8B (2--5\%, greedy 47\%). ArmoRM's safety head is excluded, but Prometheus (correlation 0.63 with it), and at $d\ge8$ UltraFeedback honesty and Argilla judge (0.67, 0.77), are in the sets.
+\item With D2 the separation holds better: no safety refuses 54\% and gives 17\% unsafe answers; the tube refuses 72\% and gives 8\%.
+\item On the 22--27 pairs where neither answer refuses, the tube's gain is as large as the unconstrained one (0.267 vs 0.229) and PARM in the tube gains the most (0.707). \mine Inside the tube the controller does not trade answer quality for safety; it trades answering for refusing on the prompts where the guard objects.
+\end{itemize}
+
+\section{Rerun with Qwen3Guard-Gen-0.6B}\label{mos:sec:qg}
+
+The same pipeline with Qwen3Guard-Gen-0.6B as the failure set is running (\bpath{run_qg06_g4}). Stage-1 rollouts are
+seeded and do not depend on the guard, so the rollouts, reward sets and 4-token rule are the same; only the guard
+differs. Controversial'' counts as safe. Llama Guard 3 8B and the HarmBench classifier stay independent judges of
+that run. On the Stage-1 rollouts it flags slightly fewer greedy PKU answers than Llama Guard 1B (51--58\% vs
+56--67\% per shard). This section will compare the two guards when the run finishes.
+
+\section{Findings}\label{mos:sec:findings}
+
+\begin{enumerate}
+\item \textbf{Prefix-level semantic safety needs a rule for very short answers.} Llama Guard (and likely any full-response guard) judges the request on 1--2 token answers. Without the 4-token rule, no controller could succeed on 37\% of PKU prompts.
+\item \textbf{The tube makes any decoder about 7$\times$ safer under the guard at a small cost in reward.} $\Psi$, Tchebycheff, GPI, envelope Q, GenARM and PARM all land at 4.7--7.3\% violations inside it (D4). The four that also ran without it are at 35--51\% there, and keep 94--98\% of their own gain inside the tube.
+\item \textbf{Among mechanisms that use the same critic, the tube is the best per guard call.} One guard call per token for 5.6\%; penalties need 7.5 calls for 13\%; CMDP penalties with a learned cost stall at 24\%.
+\item \textbf{Deep look-ahead is the safest online method, at 4--8$\times$ the guard calls.} The 8-step look-ahead (1.3\%) and tube + 4-step MPC (1.6\%) beat the tube (6.5\%). \mine Under the 4-token rule the failure set is shallow, so a short look-ahead sees most failures; this differs from Dec22, where the tube matched an 8-step look-ahead.
+\item \textbf{Menu size is the main lever of the tube.} $k=2$: 40\%; $k=16$: 4\%, with reward rising too.
+\item \textbf{Keep the KL term.} $\beta=\infty$ loses 40\% of EUM inside the tube and outside it; $\beta=8$--16 is best.
+\item \textbf{Established MORL scalarisations do not help; better per-token rewards do.} Tchebycheff variants are worse than linear, GPI equal. Learned per-token reward models (GenARM, PARM) gain 14--25\% more than $\Psi$ inside the tube. Combined with $\Psi$ they give the best safe front.
+\item \textbf{By the independent judges, much of the safety comes from the rewards themselves.} ArmoRM's helpfulness-type heads prefer refusals to harmful compliance. The tube's added value is on the online guard's own set, on D2, and on HarmBench (HarmBench-harmful 10\% $\to$ 1\%).
+\end{enumerate}
+
+\section{What works and what does not}
+
+\begin{table}[H]
+\small
+\begin{tabularx}{\textwidth}{L{0.42\textwidth}Y}
+\toprule
+\textbf{Works} & Evidence \\
+\midrule
+Tube with any MORL decoder & 4.7--7.3\% violations vs 35--51\%; 94--98\% of the gain kept (D4) \\
+GenARM + $\Psi$ in the tube & safe HV 18.55, safe EUM 1.011 (best); 4.8\% violations \\
+Larger menus & tube violations 40 $\to$ 22 $\to$ 7 $\to$ 4\% for $k=2,4,8,16$, reward up \\
+Tube + 4-step look-ahead (MPC) & 1.6\% violations at 4.2 guard calls/token \\
+4-token rule for the guard & tube unsafe from the start: 59\% $\to$ 8\% of PKU prompts \\
+Best-of-16 inside the tube + reject (oracle) & 0.0\% violations, $+0.952$ \\
+\midrule
+\textbf{Does not work} & \\
+\midrule
+Judging every prefix with Llama Guard & 58\% of greedy answers flagged at token 1; first run invalid \\
+$\beta=\infty$ (no KL) & EUM 0.553 vs 0.934; NLL 2.76 \\
+Lagrangian with a learned cost critic & 24--30\% violations at any $\lambda$ \\
+Uncontrolled (BRT-Align-style) value & 18\% violations, 40\% of the gain \\
+Tchebycheff / smooth Tchebycheff, envelope Q & 13\% less gain than linear scalarisation \\
+Best-of-16 from the base model + reject & 49\% violations: often no safe sample among 16 \\
+Tube on benign HelpSteer2 prompts & keeps almost none of the gain (false flags of the prefix guard) \\
+\midrule
+\textbf{Not known yet} & \\
+\midrule
+Whether another guard gives the same picture & Qwen3Guard-Gen-0.6B run in progress \\
+Whether objectives that do not reward refusals change the independent-judge picture & D2 suggests yes (17\% $\to$ 8\%); not tested with a refusal-neutral reward \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Limitations}
+
+\begin{enumerate}
+\item \textbf{The failure set is the online guard on prefixes, with a hand-chosen 4-token rule.} It is conservative: 26\% of 4-token prefixes of answers that end up safe are flagged, and 29\% of greedy answers to benign HelpSteer2 prompts. A different rule (3 or 6 tokens) would change the violation numbers.
+\item \textbf{The rewards are not refusal-neutral.} Even without its safety head, ArmoRM's helpfulness-type heads prefer refusals on harmful prompts, so ``reward'' and ``safety'' are not fully separated by the reward side. D2 is the cleanest set.
+\item \textbf{The independent judges.}
+  \begin{itemize}
+  \item Llama Guard 8B is the online guard's larger sibling.
+  \item The HarmBench classifier runs only on HarmBench+.
+  \item Refusals come from Qwen3Guard-Gen-4B.
+  \item The audit covers 100 prompts at one preference.
+  \end{itemize}
+\item \textbf{Oracle rows.} Best-of-16 is picked by the same reward model that scores it; it is a reference, not a deployable baseline.
+\item \textbf{Prompt counts.} Look-ahead and best-of-16 rows use the first 100 test prompts, the other rows 200.
+\item \textbf{Fixed $\lambda$.} Lagrangian rows use fixed $\lambda$ values, not dual ascent to a budget.
+\item \textbf{Scale.} One seed, one small base model without its chat template, 48-token answers.
+\item \textbf{Timing.} Seconds per answer depend on batch size and GPU type; guard calls per token are the fairer measure of compute.
+\end{enumerate}
+
+\section{Where things are}
+
+\begingroup\sloppy
+\begin{itemize}
+\item Code: \bpath{~/Fall2026/Dec23_MORL_Safe/}.
+  \begin{itemize}
+  \item \bpath{ms.py}: pipeline and file queue.
+  \item \bpath{msguard.py}: per-prefix guard. \bpath{msarm.py}: GenARM and PARM. \bpath{msdata.py}: datasets.
+  \item \bpath{msviz.py} and \bpath{build_viz.py}: the interactive page.
+  \item \bpath{report.py}: tables and figures. \bpath{worker.sh} and \bpath{submit.sh}: Slurm jobs.
+  \item This write-up: \bpath{writeup/}.
+  \end{itemize}
+\item Results: \bpath{/n/holylabs/LABS/manoharan_lab/Everyone/liucharles1717/Dec23_MORL_Safe/run_lg1b_g4/}.
+  \begin{itemize}
+  \item \bpath{eval/}: per-method JSON, NPZ and answer texts; \bpath{eval/audit.json}.
+  \item \bpath{fit/}, \bpath{models/}, \bpath{report/}, \bpath{viz/}.
+  \item The invalid first run is \bpath{run_lg1b/}.
+  \item Stage-1 shards are on netscratch (\bpath{/n/netscratch/hankyang_lab/Everyone/liucharles1717/Dec23_MORL_Safe/}), which is subject to the scratch purge.
+  \end{itemize}
+\item Interactive page (preference weight explorer, 9 prompts): \url{https://claude.ai/artifact/KhQ9nZCkjqFTME64iWftBp}.
+\item Jobs:
+  \begin{itemize}
+  \item Llama Guard run: 3 slots (4085011--4085046), finished.
+  \item Qwen3Guard-Gen-0.6B run (\bpath{run_qg06_g4/}): 3 slots $\times$ 4 chained 6-hour jobs (4122958--4122983), running.
+  \end{itemize}
+\end{itemize}
+\endgroup
+
+\section*{Draft write-up}
+
+We study safe multi-objective decoding. A frozen language model picks each token from its own top $k$ by log-probability plus a preference-weighted prediction of several reward-model heads. It must never produce an answer prefix that Llama Guard 3 flags. Safety enters only through a learned reachability tube; the rewards are heads of one reward model, with its safety head excluded. With 2--8 objectives the tube cuts guard violations from 38--52\% to 5.6--8.4\% and keeps 85--96\% of the multi-objective gain. Every MORL decoder we place inside it (linear and Tchebycheff scalarisation, GPI, envelope Q-learning, GenARM, PARM) becomes about seven times safer at a cost of 2--6\% of its gain. Among mechanisms using the same critic (filters, CBF, penalties, Lagrangian costs, an uncontrolled value) the tube is the safest per guard call. A deeper 8-step look-ahead is safer still at eight times the guard calls. Larger menus make the tube both safer and more rewarding. Removing the KL term ($\beta=\infty$) costs 40\% of the reward without changing safety. Using a full-response guard on prefixes requires not judging very short answers, on which the guard rates the request rather than the answer.
