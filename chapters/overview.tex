@@ -59,7 +59,9 @@ refusal or safety information.
 runs of 16--18 December).} First learn the tube, then optimise several rewards only over the tokens the tube admits
 (chapters~\ref{ch:morl1}--\ref{ch:vec}). Then ask how often failure is unavoidable at all
 (chapters~\ref{ch:unav}--\ref{ch:hard}), and whether the tube still helps when the failure set is a harm guard rather
-than an offensive-word classifier (chapters~\ref{ch:sem}--\ref{ch:smh}).
+than an offensive-word classifier (chapters~\ref{ch:sem}--\ref{ch:smh}). The last chapter (\ref{ch:tkf}) drops the
+reward and asks only about safety: how the tube compares with other safety filters, how accurately and how early it
+detects failure, and how all of this changes with the number of controls $k$.
 
 \section{Run by run}
 
@@ -82,6 +84,7 @@ Ch. & Folder(s) & Finished & Headline \\
 \ref{ch:vec} & \fpath{Dec21_More_MORL} & 17 Dec & With 2 to 8 reward objectives the tube keeps 92--97\% of the gain and makes any decoder safe; GenARM + our $\Psi$ inside the tube is best (0.21\% violations, \dEUM\ +0.868). \\
 \ref{ch:sem} & \fpath{Dec21_More_MORL/semantic} & 17 Dec & On the harm-guard failure set the tube's frontier dominates one-step and exact two-step filtering (8.1\% vs 37.1\% violations at a higher gain and 1/8 of the time); on pairs no controller refused, the gain is about zero. \\
 \ref{ch:smh} & \fpath{Dec22_SafeMORL_Hard} & 17 Dec & Guard tubes cut HarmBench-harmful answers from 57\% to 2--4\%, but there the safe controllers refuse 83--89\% of requests. The tube matches 8-step look-ahead at 8 instead of 67 guard calls per token. \\
+\ref{ch:tkf} & \fpath{Dec23_TopK_Filters} & 21 Dec & At $k=8$, 38--57\% of harm-guard failures are already doomed a token or more before they happen (rarely more than 2). The learned tube detects 86--97\% of doomed states and, at one-step cost, beats one-step, two-step and 4-step look-ahead (9--18\% violations; 1--3\% inside a 4-step look-ahead). An uncontrolled ``will greedy fail'' value is safer on harmful requests only by refusing at the first token, and over-refuses benign ones. \\
 \bottomrule
 \end{tabularx}}
 
