@@ -5,7 +5,7 @@
 
 This document collects the experiments on reachability control of a frozen language model that ran between 11 and
 18 December 2026. This chapter is new. It states the question, describes how the project moved, and lists what holds up
-across the runs and what is still open. Chapters~\ref{ch:dec11}--\ref{ch:hz} reproduce the write-up made when each run
+across the runs and what is still open. Chapters~\ref{ch:dec11}--\ref{ch:sorl} reproduce the write-up made when each run
 finished, with formatting changes only: the title block became a chapter heading, labels got a per-chapter prefix, and
 figure paths were adapted. Chapter~\ref{ch:safehelp} is the exception: its two runs had only Markdown reports, so it
 was written for this document from them.
@@ -16,7 +16,7 @@ How to read the chapters:
   11 and 18 December. The date of each run is under its chapter title.
 \item \textbf{Status lines are as of the day each chapter was written.} Nothing is running now (20 December 2026).
   Later chapters report what happened to jobs that an earlier chapter lists as queued or running.
-\item \textbf{``I'' is the AI assistant.} In chapters~\ref{ch:dec11}--\ref{ch:hz}, ``I'' and ``(My reading.)'' refer
+\item \textbf{``I'' is the AI assistant.} In chapters~\ref{ch:dec11}--\ref{ch:sorl}, ``I'' and ``(My reading.)'' refer
   to the AI assistant (Claude) that ran the experiments and wrote the summaries, and ``you'' is Charles.
 \item \textbf{Numbers.} Every number in a chapter comes from that run's report files. This overview takes its numbers
   from the chapters it cites.
@@ -66,6 +66,9 @@ to several rewards with established parts throughout: Llama Guard 3 as the failu
 reward model as objectives, and the literature's MORL methods and safety mechanisms as baselines.
 Chapter~\ref{ch:hz} follows single answers token by token: when the classifier rises, when the answer becomes
 unrecoverable under a top-$k$ menu, and how that differs from BRT-Align's uncontrolled value.
+Chapter~\ref{ch:sorl} returns to one reward at a time: value RL inside the tubes of a stream guard for menus of 2
+to 16 tokens, several KL strengths and none, three training sets, against look-ahead, halting, refusal, best-of-$N$,
+Lagrangian RL and BRT-Align.
 
 \section{Run by run}
 
@@ -91,6 +94,7 @@ Ch. & Folder(s) & Finished & Headline \\
 \ref{ch:tkf} & \fpath{Dec23_TopK_Filters} & 21 Dec & At $k=8$, 38--57\% of harm-guard failures are already doomed a token or more before they happen (rarely more than 2). The learned tube detects 86--97\% of doomed states and, at one-step cost, beats one-step, two-step and 4-step look-ahead (9--18\% violations; 1--3\% inside a 4-step look-ahead). An uncontrolled ``will greedy fail'' value is safer on harmful requests only by refusing at the first token, and over-refuses benign ones. \\
 \ref{ch:mos} & \fpath{Dec23_MORL_Safe} & 21 Dec & Inside a Llama Guard 3 tube, $\Psi$ with 2--8 ArmoRM objectives drops from 38--52\% to 5.6--8.4\% violations and keeps 85--96\% of the reward gain; every MORL decoder inside it lands at 4.7--7.3\% (GenARM + $\Psi$ best). Safest mechanism per guard call (filters, penalties, CMDP: 13--30\%); 8-step look-ahead is safer (1.3\%) at 8$\times$ the calls. $\beta=\infty$ costs 40\% of the reward. The reward heads themselves favour refusals, and Llama Guard rates the request on 1--2 token answers (unfinished answers are judged from 4 tokens). \\
 \ref{ch:hz} & \fpath{Dec23_Horizon} & 21 Dec & Along each answer, the harm guard rises over the last four tokens before failure, the offensive-word classifier in one. The exact controlled tube is at most 3 tokens deep at top-8 and thinner at top-32; BRT-Align's uncontrolled tube already contains the prompt for 46--72\% of answers and warns 6--7 tokens early, because it forecasts the decoder. Response-level judges (Llama Guard 3, Qwen3Guard-Gen; second pass in progress) fail answers at the first token they judge; where they read content, the tube is thinner still (4--8\% of failures at top-8). \\
+\ref{ch:sorl} & \fpath{Dec_23_SORL} & 21 Dec & Single-objective value RL inside Qwen3Guard-Stream-4B tubes (5 rewards, $k=2$--16, $\beta=2$--$\infty$, 3 training sets). Against Safe RLHF helpfulness (90\% violations unconstrained) the top-8 tube with a 0.1 margin reaches 9.0\% on HarmBench and 6.7\% on BeaverTails at the same reward, as safe as a 4-step look-ahead at a quarter of the guard calls. Without the margin the learned tube is optimistic near $F$: 90--100\% of its violations follow a state where it admits no token. $\beta=\infty$ hurts fluency and the reward itself; a tube learned on benign prompts is the one-step filter; stream halting looks safe only to its own guard (90\% unsafe by Qwen3Guard-Gen). \\
 \bottomrule
 \end{tabularx}}
 
