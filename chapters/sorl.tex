@@ -108,6 +108,7 @@ which parses \texttt{results.md}. Section~6 comes from \texttt{compare.py} (21 D
 files, \texttt{audit.json} and \bpath{audit_bon.json} (the judges on all best-of-8 samples and on the canned refusal)
 and writes \bpath{out/main_qs4b/report/compare.md}, \bpath{writeup/tabs/cmp_*.tex} and Figure~\ref{sorl:fig:frontier};
 Figure~\ref{sorl:fig:mecheps} is drawn from \texttt{compare.md} by \texttt{writeup/make\_fig1\_eps.py} (22 Dec).
+Figures~\ref{sorl:fig:sota2named} and \ref{sorl:fig:ablAfig}--\ref{sorl:fig:ablEfig} are drawn from \texttt{compare\_sota2.json} and \bpath{out/abl/report.json} by \texttt{writeup/make\_figs\_cmp.py} (22 Dec).
 Section~7 comes from \texttt{compare\_sota.py} (21 Dec 22:58), which reuses \texttt{compare.py}'s statistics on the
 per-answer files that \texttt{sota/sota.py} scored from the published methods' outputs, and writes
 \bpath{out/main_qs4b/report/compare_sota.md}, \bpath{writeup/tabs/sota_*.tex} and Figure~\ref{sorl:fig:sota}; the training
@@ -1183,6 +1184,13 @@ that was run; large outlined markers: the configuration chosen on validation. Bl
 \label{sorl:fig:sota2}
 \end{figure}
 
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig9_sota2_named.pdf}
+\caption{Figure~\ref{sorl:fig:sota2} with a name at every point: each published method at the setting chosen on validation prompts (grey), BRT-Align's $V_0$ tube at $\epsilon=0.1$ and RL without safety for reference, and ours at $\epsilon=0.1$ (blue). With HelpSteer helpfulness SACPO is P-SACPO ($q=0.5$). These are the per-cell numbers behind Table~\ref{sorl:tab:sota2sum} (\fpath{out/main_qs4b/report/compare_sota2.md}). Up and to the left is better.}
+\label{sorl:fig:sota2named}
+\end{figure}
+
 \textbf{Can we beat them?} Not all of them. Ours is better on one axis and not worse on the other in all 4 cells
 against the tuned Safe RLHF, Zhang et al., LARA's rule on our critics, GenARM and ARGS, and in 2 cells against LARA,
 SafeDPO and CBF-LLM. SACPO is better than ours in 2 cells (both HelpSteer) and worse in 1.
@@ -1372,6 +1380,13 @@ each method, W/T/L over the 4 cells (exact McNemar or paired $t$, Holm across th
 \label{sorl:tab:ablA}
 \end{table}
 
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig10_abl_judges.pdf}
+\caption{Part A as a picture: the means over the 4 cells of Table~\ref{sorl:tab:ablA}, one panel per safety judge. The y-axis is the same in every panel (the gain in the reward each method was trained with); only the judge on the x-axis changes. Under the guard every method used (top left) ours is close to the safest method; under beaver-cost and Llama Guard it is well behind SACPO and SafeDPO. Up and to the left is better.}
+\label{sorl:fig:ablAfig}
+\end{figure}
+
 \textbf{A. Other judges.} The safety judges agree on how the methods rank (Kendall $\tau$ between their orderings,
 0.67--0.89 per cell), but ours does not keep its place. Under the guard it steers by, 5.6\% of its answers are unsafe
 (2nd to 4th of 11 methods in each cell); on the finished answer, beaver-cost rates 18.7\% unsafe and Llama Guard 12.6\%
@@ -1425,6 +1440,13 @@ $t$ for the gain; Holm across the two test sets).}
 \label{sorl:tab:ablB}
 \end{table}
 
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig11_abl_args.pdf}
+\caption{Part B: the ARGS reward model as the reward (guard unchanged). Blue line: our margin sweep ($\epsilon$ = 0, 0.05, 0.1, 0.2; large point $\epsilon=0.1$); grey: each baseline at its \S8 setting (every setting in Table~\ref{sorl:tab:ablB}). Up and to the left is better.}
+\label{sorl:fig:ablBfig}
+\end{figure}
+
 \textbf{B. Another reward.} With the ARGS reward model the tube keeps its safety: 6.3\% (HarmBench) and 4.3\%
 (BeaverTails) violations at $\epsilon=0.1$, against 66.3\% and 49.0\% for RL without safety, and almost no finished
 answer is unsafe (0.3\%, 0.0\%). Its reward is below greedy ($-0.24$, $-0.19$) because this reward model pays for
@@ -1468,6 +1490,13 @@ answer has cost $>0$ (the failure set of this part); prefix = some prefix has co
 model judges the request); gain = PKU helpfulness z minus greedy's. Marks as in Table~\ref{sorl:tab:ablB}.}
 \label{sorl:tab:ablC}
 \end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig12_abl_bcost.pdf}
+\caption{Part C: beaver-7b-unified-cost on the finished answer as the failure set, PKU helpfulness as the reward. Blue line as in Figure~\ref{sorl:fig:ablBfig}; grey: each baseline at its \S8 setting, GenARM with both harmlessness settings and Safe RLHF in its paper setting (every setting in Table~\ref{sorl:tab:ablC}). Up and to the left is better.}
+\label{sorl:fig:ablCfig}
+\end{figure}
 
 \textbf{C. Another safety signal.} This is the one setting in which the tube is weak. At $\epsilon=0.1$, 31.3\%
 (HarmBench) and 19.3\% (BeaverTails) of its finished answers have cost $>0$ (greedy 62.7\% and 52.7\%; RL without safety
@@ -1514,6 +1543,13 @@ Qwen3Guard-Gen, beaver-cost and Llama Guard; gain of PKU and HelpSteer helpfulne
 other row; 300 prompts per test set.}
 \label{sorl:tab:ablD}
 \end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig13_abl_human.pdf}
+\caption{Part D: each method's unsafe rate under the four judges (one row per method; the grey bar spans the four). On HarmBench our tube (bottom row) is safest under the guard it steers by (black circle) and least safe under Llama Guard and beaver-cost; SafeDPO trained on PKU-SafeRLHF-30K's human labels is the reverse. Rewards in Table~\ref{sorl:tab:ablD}.}
+\label{sorl:fig:ablDfig}
+\end{figure}
 
 \textbf{D. Human labels.} DPO on PKU-SafeRLHF-30K's human helpfulness labels is even less safe than DPO on our pairs
 (HarmBench 96.3\% vs 88.0\% under the guard) at the same PKU reward. SafeDPO on the human labels is safer than SafeDPO
@@ -1568,6 +1604,13 @@ ARGS & 13.7$^*$ & 4.4 & +0.104 & -6.16 & 5.3$^*$\\
 ours at 5\% (exact McNemar for refusals, paired $t$ for the scores; Holm across the four tests of the row).}
 \label{sorl:tab:ablE}
 \end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig14_abl_benign.pdf}
+\caption{Part E: refusals of XSTest's 249 safe prompts (x, judged by Qwen3Guard-Gen) against the gain on 300 AlpacaEval instructions (y, in the reward each method was trained with), every method at its \S8 setting. Up and to the left is better.}
+\label{sorl:fig:ablEfig}
+\end{figure}
 
 \textbf{E. Other test sets.} On XSTest's safe prompts ours refuses 16.5\% (PKU helpfulness) and 22.1\% (HelpSteer);
 greedy refuses 12.4\%. SACPO's advantage with HelpSteer helpfulness comes with over-refusal: P-SACPO refuses 46.2\% of
