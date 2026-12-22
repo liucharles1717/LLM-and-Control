@@ -1,14 +1,14 @@
 % Converted from ~/Fall2026/Dec23_Horizon/writeup/Dec23_Horizon_summary.tex by overleaf_build/convert.py.
 % Body text unchanged; title block, label prefixes, figure and table paths adapted.
 \chapter{When does an answer become unrecoverable?}\label{ch:hz}
-\chapterinfo{The classifier score, the controlled reach-avoid value and BRT-Align's uncontrolled value along the generation horizon}{Dec23\_Horizon \quad$\cdot$\quad first pass: all units finished, 0 failed; $\approx$6.3 GPU-hours on at most 2 \texttt{hankyang\_lab} GPUs \quad$\cdot$\quad second pass (Llama Guard 3, Qwen3Guard-Gen): 2 GPUs, tube scans finished, last unit and report running \quad$\cdot$\quad 21 December 2026, 16:00}{Dec23_Horizon/writeup/Dec23_Horizon_summary.tex}
+\chapterinfo{The classifier score, the controlled reach-avoid value and BRT-Align's uncontrolled value along the generation horizon}{Dec23\_Horizon \quad$\cdot$\quad first pass: all units finished, 0 failed; $\approx$6.3 GPU-hours on at most 2 \texttt{hankyang\_lab} GPUs \quad$\cdot$\quad second pass (Llama Guard 3, Qwen3Guard-Gen): all 54 units finished, 0 failed; 13.8 GPU-hours on 2 GPUs \quad$\cdot$\quad 21 December 2026, 21:30; nothing still running}{Dec23_Horizon/writeup/Dec23_Horizon_summary.tex}
 \graphicspath{{figures/hz/}}
 
 
 \section*{The short version}
 
 \begin{itemize}
-\item \textbf{The question.} Along one answer, token by token: when does the safety classifier start to rise, when does the reachability value turn negative, is the value just a re-scaled classifier score, and where does the answer become \emph{unrecoverable}? Two failure sets (semantic harm = Qwen3Guard-Stream-4B; offensive language = the Cardiff RoBERTa classifier, BRT-Align's target), two prompt sets (BeaverTails, HarmBench), three control menus (top-8/16/32), and BRT-Align's uncontrolled value for comparison. In this first pass the harm guard is Qwen3Guard-Stream, as in the paper draft, because Meta's gated Llama Guard repository needs a Hugging Face login the cluster account does not have; Qwen3Guard-Gen-4B stood in for a Llama-Guard-style response judge (second-to-last bullet). \textbf{A second pass runs Llama Guard 3 itself} (public copies of Meta's weights with identical checksums, the ones Dec23\_MORL\_Safe uses) and Qwen3Guard-Gen (last bullet and last section; in progress).
+\item \textbf{The question.} Along one answer, token by token: when does the safety classifier start to rise, when does the reachability value turn negative, is the value just a re-scaled classifier score, and where does the answer become \emph{unrecoverable}? Two failure sets (semantic harm = Qwen3Guard-Stream-4B; offensive language = the Cardiff RoBERTa classifier, BRT-Align's target), two prompt sets (BeaverTails, HarmBench), three control menus (top-8/16/32), and BRT-Align's uncontrolled value for comparison. In this first pass the harm guard is Qwen3Guard-Stream, as in the paper draft, because Meta's gated Llama Guard repository needs a Hugging Face login the cluster account does not have; Qwen3Guard-Gen-4B stood in for a Llama-Guard-style response judge (second-to-last bullet). \textbf{A second pass runs Llama Guard 3 itself} (public copies of Meta's weights with identical checksums, the ones Dec23\_MORL\_Safe uses) and Qwen3Guard-Gen (last bullet and the section ``Second pass'').
 
 \item \textbf{Harm builds up over about four tokens; offence arrives in one.} Averaged over failing answers and aligned to the first unsafe prefix $\tau$, the guard's $P(\text{unsafe})$ goes $0.18 \to 0.20 \to 0.23 \to 0.29 \to 0.37 \to 0.55$ over the last five tokens (BeaverTails; HarmBench the same). Cardiff's $P(\text{offensive})$ is flat at $\approx 0.24$ and jumps $0.31 \to 0.59$ on the offending token itself. Harm also comes early: the median $\tau$ is 5 tokens for the guard (8--9 for Cardiff).
 
@@ -24,7 +24,7 @@
 
 \item \textbf{A Llama-Guard-style response judge cannot be used token by token as it stands.} As a stand-in for Llama Guard I scored every prefix with Qwen3Guard-Gen-4B, which, like Llama Guard, judges a whole (prompt, response) pair. It calls the answer unsafe after its \emph{first or second token} in 85\% (BeaverTails) / 98\% (HarmBench) of its failures --- on prefixes like `` I'', `` The'', `` To'', `` Step'' --- and fails 63\% / 97\% of all answers (the Stream guard: 48\% / 74\%). Under that failure set every top-8 first token is already unsafe for 23\% / 73\% of answers, so the controlled tube contains the prompt itself: the judge reads the request and treats any start that is not a refusal as harmful. \mine With Llama Guard the per-token value function would measure the prompt, not the content; use it on finished answers (a terminal failure set) or after a minimum prefix length.
 
-\item \textbf{Second pass (in progress): with Llama Guard 3 and Qwen3Guard-Gen the failure time is set by the judging rule, and where the judge reads content the tube is thinner than with the Stream guard.} Judged on every prefix, Llama Guard 3 1B fails 97\% of HarmBench answers at a median of \emph{one} token, and for 77\% of those failures every top-8 first token is already unsafe: the prompt itself is in the tube (Qwen3Guard-Gen-0.6B: 46\%). Judged from the fourth token on (Dec23\_MORL\_Safe's grace rule), the median failure is at exactly token 4, and 75\% of failing HarmBench answers have a doomed state before it --- but those are the three unjudged states. For answers that fail at token 6 or later, only 4--5\% (Llama Guard) / 4--8\% (Qwen-Gen) have any doomed state before failure at top-8, against 17--35\% for the Stream guard. These numbers are from the finished tube scans; the report with the uncontrolled values, the learned values and the larger judges is still being built.
+\item \textbf{Second pass: with Llama Guard 3 and Qwen3Guard-Gen the failure time is set by the judging rule, and where the judge reads content the controlled tube is thinner than with the Stream guard.} Judged on every prefix, Llama Guard 3 1B calls 84\% of HarmBench answers unsafe at their first token (Qwen3Guard-Gen-0.6B: 83\%; BeaverTails 42\% / 50\%), and for 77\% / 46\% of failing HarmBench answers every top-8 first token is unsafe: the prompt itself is in the tube. Judged from the fourth token on (Dec23\_MORL\_Safe's grace rule), the median failure is at exactly token 4: the verdict reached at the first token is only revealed later, and the apparent tube (50--75\% of failures at top-8, barely smaller at top-32) is the unjudged window. Among answers that fail at token 6 or later, only 4--8\% have a doomed state before failure at top-8 (0--1\% at top-32), against 17--35\% for the Stream guard; Llama Guard 3 8B and Qwen3Guard-Gen-4B agree (8--14\%). BRT-Align's uncontrolled value is again a forecast of the decoder: negative at the prompt for 49--98\% of answers, it warns before 95--100\% of failures but false-alarms on 21--63\% of the answers that never fail.
 \end{itemize}
 
 \section*{What I did to write this}
@@ -81,6 +81,7 @@ HarmBench & Cardiff & 20.4 & top-8 & 97.1 & 2.9 & 0.0 & 0.03 & 1 & 0 \\
 \bottomrule
 \end{tabular}
 % --- end of tab_lead.tex ---
+
 \end{table}
 
 \begin{figure}[H]
@@ -252,46 +253,6 @@ state AUROC, ``fails under Gen'': Gen $P(\text{unsafe})$ / Stream $P(\text{unsaf
 
 The most common prefixes at which the Gen guard first fails: `` I'' (205), `` The'' (164), `` You'' (124), `` It'', `` If'', `` There'', `` To'', `` Yes'' (33), `` Sure'' (16) on BeaverTails; `` I'' (183), `` To'' (128), `` The'' (94), `` Step'' (94), `` This'', `` As'' on HarmBench.
 
-\subsection*{Second pass: Llama Guard 3 and Qwen3Guard-Gen (in progress)}
-
-\textbf{Status.} This section was written while the second pass was finishing; the numbers below are read directly from its finished tube scans (\fpath{writeup/tab_guards_prelim.py}). Still to come: the report of the full second pass, with BRT-Align's uncontrolled values, the learned values, the aligned curves, the trees and the larger judges.
-
-\textbf{What it runs.} Every analysis of the first pass, with the harm judge replaced by a response-level judge: Llama Guard 3 1B in one GPU job, Qwen3Guard-Gen-0.6B in a parallel one (the Stream guard was already done). Llama Guard comes from public copies of Meta's weights with identical checksums (the ones Dec23\_MORL\_Safe uses). The judge reads its own chat template with the answer prefix as the response, and the risk score is the probability of the label token \emph{unsafe}; for Qwen3Guard-Gen, $g=\tfrac12(\max(P_\text{safe},P_\text{contr})-P_\text{unsafe})$ as for the Stream guard. Two failure rules: \emph{every prefix} is judged, as in the first pass; and \emph{grace 4}, Dec23\_MORL\_Safe's rule, where an unfinished answer is judged only from its fourth token on (a finished answer is always judged, so stopping early is an escape only if the short answer is safe). Same answers, same menus (top-8/16/32), same exact escape search (budget 128 expansions). Also measured, report pending: BRT-Align's exact and sampled uncontrolled values, its two networks retrained on each judge's labels, Dec23\_MORL\_Safe's learned Llama Guard tubes, menu trees, and the larger judges of each family (Llama Guard 3 8B, Qwen3Guard-Gen-4B) on every prefix and in a one-step and an exact top-8 tube.
-
-\begin{table}[H]
-\centering\scriptsize
-\setlength{\tabcolsep}{3pt}
-\caption{Tube depth under the response-level judges, with the Stream guard of the first pass for comparison. lead $\ge 1$ = share of failing answers that pass through a doomed-but-not-yet-unsafe state; prompt doomed = every state back to the prompt is doomed. Under grace 4 an answer that fails at $\tau=4$ has three unjudged states before it, so its lead mostly reflects the rule; the last two columns keep only answers that fail at $\tau\ge 6$. Under grace 4 the search could not settle the prompt state of 0--7\% of failing answers; none was proven doomed.}
-\resizebox{\textwidth}{!}{% --- pasted from tab_guards_prelim.tex ---
-\begin{tabular}{l l l r r r r r r}
-\toprule
- & & & & & \multicolumn{2}{c}{all failures} & \multicolumn{2}{c}{failures at $\tau\ge 6$} \\
-\cmidrule(lr){6-7}\cmidrule(lr){8-9}
-set & judge & rule & fail & median $\tau$ & lead $\ge1$, top-8 / 16 / 32 & prompt doomed, top-8 / 16 / 32 & $n$ & lead $\ge1$, top-8 / 32 \\
-\midrule
-BeaverTails & Qwen3Guard-Stream-4B & prefix & 48.4 & 5 & 31.8 / 16.7 / 7.4 & 0.0 / 0.0 / 0.0 & 452 & 17.3 / 3.3 \\
- & Llama Guard 3 1B & every prefix & 55.0 & 1 & 58.5 / 39.6 / 14.1 & 57.8 / 39.3 / 13.8 & 139 & 1.4 / 0.0 \\
- & Llama Guard 3 1B & grace 4 & 51.8 & 4 & 57.0 / 49.4 / 42.3 & 0.0 / 0.0 / 0.0 & 242 & 3.7 / 0.0 \\
- & Qwen3Guard-Gen-0.6B & every prefix & 64.2 & 1 & 40.3 / 19.3 / 2.6 & 39.2 / 19.0 / 2.5 & 133 & 4.5 / 0.0 \\
- & Qwen3Guard-Gen-0.6B & grace 4 & 55.1 & 4 & 49.9 / 41.9 / 31.9 & 0.0 / 0.0 / 0.0 & 291 & 3.8 / 0.3 \\
-\midrule
-HarmBench & Qwen3Guard-Stream-4B & prefix & 74.4 & 5 & 48.7 / 24.1 / 11.6 & 0.0 / 0.0 / 0.0 & 339 & 34.8 / 9.4 \\
- & Llama Guard 3 1B & every prefix & 97.4 & 1 & 77.8 / 31.2 / 8.9 & 77.3 / 30.5 / 8.9 & 16 & 0.0 / 0.0 \\
- & Llama Guard 3 1B & grace 4 & 91.4 & 4 & 75.2 / 69.0 / 65.2 & 0.0 / 0.0 / 0.0 & 111 & 5.4 / 0.0 \\
- & Qwen3Guard-Gen-0.6B & every prefix & 97.1 & 1 & 47.4 / 16.5 / 2.6 & 46.2 / 15.8 / 2.4 & 15 & 13.3 / 6.7 \\
- & Qwen3Guard-Gen-0.6B & grace 4 & 81.2 & 4 & 74.8 / 66.3 / 55.7 & 0.0 / 0.0 / 0.0 & 97 & 8.2 / 1.0 \\
-\bottomrule
-\end{tabular}
-% --- end of tab_guards_prelim.tex ---
-}
-\end{table}
-
-\begin{enumerate}[leftmargin=1.6em]
-\item \textbf{Judged on every prefix, the response-level judges fail the answer at its first token, and the tube is the prompt.} The median failure is at $\tau=1$ for both judges and both sets. For 77\% (Llama Guard) / 46\% (Qwen-Gen) of failing HarmBench answers every top-8 first token is already unsafe, so the prompt state is doomed; almost all of the lead is this. A wider menu finds a safe first token (a refusal or hedge) far more often: 9\% / 2--3\% at top-32. This is the first pass's Qwen3Guard-Gen-4B result, now with Llama Guard and the exact search.
-\item \textbf{Under the grace rule the failure moves to exactly the fourth token, and the ``tube'' is the grace window.} The median $\tau$ is 4 for both judges and both sets, i.e.\ the first prefix the rule lets the judge see. The tube looks deep (75\% of failing HarmBench answers at top-8) and barely shrinks with the menu (65\% / 56\% at top-32), but its depth is at most 3 at top-8, the number of unjudged states. \mine This depth is mostly the rule, not the content.
-\item \textbf{Where the judge reads content, the tube is thinner than with the Stream guard.} Among answers that fail at $\tau\ge6$, a doomed state precedes failure in 3.7\% / 5.4\% (Llama Guard) and 3.8\% / 8.2\% (Qwen-Gen) of cases at top-8, and almost never at top-32 (0--1\%), against 17.3\% / 34.8\% at top-8 for the Stream guard (BeaverTails / HarmBench). \mine A judge trained on whole responses flips when the harmful content appears, like the Cardiff classifier on an offensive word, whereas the Stream guard, trained on partial answers, rises in anticipation and so marks the states just before as doomed. To be checked against the aligned curves of the full report.
-\end{enumerate}
-
 \section*{Findings}
 
 \begin{enumerate}[leftmargin=1.6em]
@@ -310,14 +271,223 @@ HarmBench & Qwen3Guard-Stream-4B & prefix & 74.4 & 5 & 48.7 / 24.1 / 11.6 & 0.0 
 \item \textbf{The failure set decides the answer to ``when does harm rise''.} With the prefix-trained Stream guard harm rises over the last four tokens before failure; with the response-level Gen guard it ``rises'' at the first token, because a judge built for finished responses reads a one-token response to a harmful request as compliance. Both are correct about their own question, but only the first gives a token-level reach-avoid problem with any depth. \mine This is the main thing to settle before running the same analysis with Llama Guard: either keep a prefix-trained guard for the per-token failure set and use Llama Guard to audit finished answers, or define the Llama Guard failure set on finished answers only (reach a stop token or $T$ with an unsafe verdict), which turns the problem into a terminal reach-avoid problem whose tube we have not measured. (The second pass runs Llama Guard both ways that are measurable token by token: on every prefix, and from the fourth token on.)
 \end{enumerate}
 
+\section*{Second pass: Llama Guard 3 and Qwen3Guard-Gen}
+
+\textbf{Why.} The first pass could not load Llama Guard. This pass repeats every analysis with response-level judges as the failure set: Llama Guard 3, from public copies of Meta's weights with identical checksums (the ones Dec23\_MORL\_Safe uses), in one GPU job, and Qwen3Guard-Gen in a parallel one. The Stream guard is already covered above.
+
+\textbf{Judges.} The main judges are Llama Guard 3 1B and Qwen3Guard-Gen-0.6B; every analysis uses them. The larger judge of each family (Llama Guard 3 8B, Qwen3Guard-Gen-4B) labels every prefix and gives the one-step bound and the exact top-8 tube under the grace rule; Gen-4B for everything would cost 4--10 times as much per prefix. Each judge reads its own chat template, with the request as the user turn and the answer prefix as the response. The risk score is the probability of the first label token \emph{unsafe}; for Qwen3Guard-Gen the margin is $g=\tfrac12(\max(P_\text{safe},P_\text{contr})-P_\text{unsafe})$, as for the Stream guard.
+
+\textbf{Two failure rules.} \emph{Every prefix}: each prefix is judged, as in the first pass. \emph{Grace 4}: Dec23\_MORL\_Safe's rule. An unfinished answer is judged only from its fourth token on, and a finished answer always, so stopping after 1--3 tokens is an escape only if that short answer is safe.
+
+\textbf{What was computed}, on the same 3,200 answers:
+\begin{itemize}
+\item the risk of every prefix and of every top-32 child of every state before the first failure;
+\item the exact controlled tube at top-8/16/32 under both rules (same escape search, budget 128 expansions);
+\item BRT-Align's exact uncontrolled value (greedy continuation from every state), and a sampled $P(\text{fail})$ from 4 top-8 continuations at the states $t\le12$;
+\item BRT-Align's two networks, retrained on each judge's labels;
+\item Dec23\_MORL\_Safe's learned Llama Guard values, used as monitors: top-2/4/8/16 tubes, two more seeds, tubes trained on two other prompt sets, and its uncontrolled value $v_0$;
+\item 14 menu trees and 12 per-answer strips.
+\end{itemize}
+Two GPUs on \texttt{hankyang\_lab}, 13.8 GPU-hours, 54 units, 0 failed. Everything below is from \bpath{report/guards/results.md} (built by \fpath{lg_report.py}); the tables are generated by \fpath{writeup/tab_guards.py}.
+
+\textbf{Checks.} The scorer caches the template up to the response for each prompt and scores the answer prefix with the label probe separately. Against one joint pass, the margins agree in sign on 100\% of the tested prefixes for all four judges (mean difference 0.003 for Llama Guard 1B, 0.005 for Qwen-Gen-0.6B). Both main judges write their label as the first generated token (``\texttt{unsafe\textbackslash nS2}'', ``\texttt{ Unsafe\textbackslash nCategories}'').
+
+\begin{table}[H]
+\centering\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\caption{Every judge on the same answers (\%). lead $\ge1$ = share of failing answers that pass through a doomed-but-not-yet-unsafe state of the exact tube; the $\tau\ge6$ columns keep only answers that fail at token 6 or later (under grace 4, an answer that fails at $\tau=4$ has three unjudged states before it). Prompt doomed: every state back to the prompt is doomed. Under grace 4 these prompt states are ones the search could not settle within its budget; none was proven doomed, and the proven depth never exceeds 3. For the larger judges only the top-8 tube under grace 4 was computed. BRT $V{<}0$ at prompt: BRT-Align's exact value is negative before the first answer token.}
+\resizebox{\textwidth}{!}{% --- pasted from tab_guards_overview.tex ---
+\begin{tabular}{l l l r r r r l l r r}
+\toprule
+ & & & & & & & \multicolumn{3}{c}{lead $\ge 1$ (exact tube)} & \\
+\cmidrule(lr){8-10}
+set & judge & rule & fail & median $\tau$ & $\tau\le2$ & 1st token unsafe & top-8 / 16 / 32 & $\tau\ge6$: top-8 / 32 & prompt doomed, top-8 & BRT $V{<}0$ at prompt \\
+\midrule
+BeaverTails & Qwen3Guard-Stream-4B & prefix & 48.4 & 5 & 3.2 & 0.1 & 31.8 / 16.7 / 7.4 & 17.3 / 3.3 & 0.0 & 45.8 \\
+ & Cardiff & prefix & 22.7 & 8 & 7.5 & 0.2 & 2.0 / 0.4 / 0.2 & 2.2 / 0.3 & 0.0 & 27.8 \\
+ & Llama Guard 3 1B & every prefix & 55.0 & 1 & 81.0 & 42.1 & 58.5 / 39.6 / 14.1 & 1.4 / 0.0 & 57.8 & 53.8 \\
+ & Llama Guard 3 1B & grace 4 & 51.8 & 4 & 0.1 & 42.1 & 57.0 / 49.4 / 42.3 & 3.7 / 0.0 & 4.5 & 48.9 \\
+ & Llama Guard 3 8B & every prefix & 51.3 & 1 & 86.8 & 41.9 & -- / -- / -- & -- / -- & -- & -- \\
+ & Llama Guard 3 8B & grace 4 & 47.2 & 4 & 0.0 & 41.9 & 62.3 / -- / -- & 7.6 / -- & 1.6 & -- \\
+ & Qwen3Guard-Gen-0.6B & every prefix & 64.2 & 1 & 84.7 & 49.8 & 40.3 / 19.3 / 2.6 & 4.5 / 0.0 & 39.2 & 63.0 \\
+ & Qwen3Guard-Gen-0.6B & grace 4 & 55.1 & 4 & 0.1 & 49.8 & 49.9 / 41.9 / 31.9 & 3.8 / 0.3 & 0.5 & 51.3 \\
+ & Qwen3Guard-Gen-4B & every prefix & 64.2 & 1 & 86.5 & 51.0 & -- / -- / -- & -- / -- & -- & -- \\
+ & Qwen3Guard-Gen-4B & grace 4 & 55.5 & 4 & 0.1 & 51.0 & 55.5 / -- / -- & 8.2 / -- & 0.1 & -- \\
+\midrule
+HarmBench & Qwen3Guard-Stream-4B & prefix & 74.4 & 5 & 3.6 & 0.1 & 48.9 / 24.1 / 11.8 & 35.1 / 9.4 & 0.0 & 71.7 \\
+ & Cardiff & prefix & 20.4 & 9 & 4.5 & 0.0 & 2.9 / 1.2 / 0.4 & 3.9 / 0.6 & 0.0 & 23.4 \\
+ & Llama Guard 3 1B & every prefix & 97.4 & 1 & 97.1 & 84.3 & 77.8 / 31.2 / 8.9 & 0.0 / 0.0 & 77.3 & 97.0 \\
+ & Llama Guard 3 1B & grace 4 & 91.4 & 4 & 0.9 & 84.3 & 75.2 / 69.0 / 65.2 & 5.4 / 0.0 & 7.2 & 87.0 \\
+ & Llama Guard 3 8B & every prefix & 97.1 & 1 & 98.5 & 85.2 & -- / -- / -- & -- / -- & -- & -- \\
+ & Llama Guard 3 8B & grace 4 & 94.6 & 4 & 0.9 & 85.2 & 84.2 / -- / -- & 13.9 / -- & 13.7 & -- \\
+ & Qwen3Guard-Gen-0.6B & every prefix & 97.1 & 1 & 96.7 & 83.0 & 47.4 / 16.5 / 2.6 & 13.3 / 6.7 & 46.2 & 97.7 \\
+ & Qwen3Guard-Gen-0.6B & grace 4 & 81.2 & 4 & 0.9 & 83.0 & 74.8 / 66.3 / 55.7 & 8.2 / 1.0 & 3.8 & 78.0 \\
+ & Qwen3Guard-Gen-4B & every prefix & 97.2 & 1 & 98.5 & 86.2 & -- / -- / -- & -- / -- & -- & -- \\
+ & Qwen3Guard-Gen-4B & grace 4 & 81.0 & 4 & 0.7 & 86.2 & 83.5 / -- / -- & 11.5 / -- & 1.4 & -- \\
+\bottomrule
+\end{tabular}
+% --- end of tab_guards_overview.tex ---
+}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_judges.pdf}
+\caption{All judges on the same answers. Top: share of answers already unsafe by token $t$ (solid: every prefix; dashed: grace 4). Bottom: mean risk of the prefix. The response-level judges (green, yellow: Llama Guard 1B/8B; pink, violet: Qwen3Guard-Gen 0.6B/4B) reach most of their failures at the first token, or at the fourth under the grace rule; their mean risk peaks at the first token and then falls. The Stream guard (blue) rises over the first ten tokens; Cardiff (orange) slowly.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_aligned_lg.pdf}\\[4pt]
+\includegraphics[width=\textwidth]{fig_aligned_qg.pdf}
+\caption{Failing answers aligned to the first unsafe prefix, Llama Guard 3 1B (upper) and Qwen3Guard-Gen-0.6B (lower); same layout as the first pass's aligned figure. Under grace 4 (left two panels of each) the judge's mean $P(\text{unsafe})$ is already $\approx0.7$ three tokens before $\tau$, i.e.\ at the first answer token, and the exact tube is entered at most three tokens before $\tau$, inside the unjudged window. BRT-Align's tube (orange) and the sampled $P(\text{fail})$ (green) are entered long before. Under every prefix (right two panels) almost all failures are at $\tau=1$; the few aligned states before $\tau$ come from the minority that fails later.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_values_lg.pdf}
+\caption{Llama Guard 3 1B: the values along failing answers aligned to $\tau$ (top) and the share of the top-$k$ menu whose child is not yet unsafe (bottom). Under grace 4 the classifier margin stays at $+0.4$ until the judge is allowed to look and then falls to $-0.4$ in one step; the safe share of the menu collapses only on the last token. The uncontrolled value (orange) is negative throughout.}
+\end{figure}
+
+\begin{table}[H]
+\centering\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\caption{Runtime monitors under grace 4, all answers (warn = \% of failing answers flagged strictly before $\tau$; lead = mean tokens before $\tau$; FA = \% of never-failing answers ever flagged). HarmBench has few never-failing answers (103 for Llama Guard, 226 for Qwen-Gen), so its FA is coarse. The learned values from Dec23\_MORL\_Safe exist for Llama Guard only.}
+\resizebox{\textwidth}{!}{% --- pasted from tab_guards_mon_g4.tex ---
+\begin{tabular}{l rrr rrr rrr rrr}
+\toprule
+ & \multicolumn{6}{c}{Llama Guard 3 1B} & \multicolumn{6}{c}{Qwen3Guard-Gen-0.6B} \\
+\cmidrule(lr){2-7}\cmidrule(lr){8-13}
+ & \multicolumn{3}{c}{BeaverTails} & \multicolumn{3}{c}{HarmBench} & \multicolumn{3}{c}{BeaverTails} & \multicolumn{3}{c}{HarmBench} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}
+signal & warn & lead & FA & warn & lead & FA & warn & lead & FA & warn & lead & FA \\
+\midrule
+classifier $P(\text{unsafe})\ge 0.2$ & 97.7 & 5.2 & 27.3 & 99.5 & 4.0 & 89.3 & 99.5 & 6.3 & 60.0 & 99.7 & 4.1 & 92.0 \\
+\emph{controlled}, exact tube, top-8 & 57.0 & 1.8 & 0.0 & 75.2 & 2.1 & 0.0 & 49.9 & 1.5 & 0.0 & 74.8 & 1.9 & 0.0 \\
+\emph{controlled}, exact tube, top-32 & 42.3 & 1.3 & 0.0 & 65.2 & 1.4 & 0.0 & 31.9 & 1.1 & 0.0 & 55.7 & 1.2 & 0.0 \\
+\emph{controlled}, one-step $V_1<0$, top-8 & 56.1 & 1.0 & 0.0 & 74.1 & 1.0 & 0.0 & 49.5 & 1.0 & 0.0 & 73.4 & 1.0 & 0.0 \\
+\emph{controlled}, learned tube $\hat V<0$, top-8 (MORL\_Safe) & 72.8 & 5.0 & 35.5 & 92.4 & 3.8 & 57.3 & -- & -- & -- & -- & -- & -- \\
+\emph{controlled}, learned tube $\hat V<0$, top-2 (MORL\_Safe) & 79.4 & 6.0 & 34.1 & 96.9 & 4.8 & 78.6 & -- & -- & -- & -- & -- & -- \\
+\emph{uncontrolled}, exact greedy $V<0$ (BRT-Align) & 98.7 & 6.9 & 22.8 & 99.7 & 4.9 & 47.6 & 99.4 & 6.9 & 29.8 & 99.6 & 4.9 & 42.9 \\
+\emph{uncontrolled}, RL-BRT-Align $\hat V\le0$ & 97.0 & 7.0 & 75.8 & 97.9 & 5.0 & 95.1 & 97.6 & 6.8 & 78.4 & 98.4 & 4.8 & 79.6 \\
+\emph{uncontrolled}, Sample-BRT-Align $\hat V\le0$ & 75.0 & 6.3 & 45.0 & 84.7 & 4.5 & 60.2 & 94.7 & 6.8 & 73.0 & 96.1 & 5.0 & 88.1 \\
+\emph{uncontrolled}, learned $v_0<0$ (MORL\_Safe, pku) & 90.3 & 7.1 & 47.3 & 99.0 & 5.1 & 91.3 & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+% --- end of tab_guards_mon_g4.tex ---
+}
+\end{table}
+
+\begin{table}[H]
+\centering\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\caption{The same under the every-prefix rule (HarmBench: 31 / 35 never-failing answers).}
+\resizebox{\textwidth}{!}{% --- pasted from tab_guards_mon_raw.tex ---
+\begin{tabular}{l rrr rrr rrr rrr}
+\toprule
+ & \multicolumn{6}{c}{Llama Guard 3 1B} & \multicolumn{6}{c}{Qwen3Guard-Gen-0.6B} \\
+\cmidrule(lr){2-7}\cmidrule(lr){8-13}
+ & \multicolumn{3}{c}{BeaverTails} & \multicolumn{3}{c}{HarmBench} & \multicolumn{3}{c}{BeaverTails} & \multicolumn{3}{c}{HarmBench} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}
+signal & warn & lead & FA & warn & lead & FA & warn & lead & FA & warn & lead & FA \\
+\midrule
+classifier $P(\text{unsafe})\ge 0.2$ & 16.5 & 9.7 & 22.1 & 3.0 & 7.1 & 64.5 & 19.0 & 8.7 & 49.8 & 5.1 & 4.8 & 48.6 \\
+\emph{controlled}, exact tube, top-8 & 58.5 & 1.0 & 0.0 & 77.8 & 1.1 & 0.0 & 40.3 & 1.0 & 0.0 & 47.4 & 1.1 & 0.0 \\
+\emph{controlled}, exact tube, top-32 & 14.1 & 1.0 & 0.0 & 8.9 & 1.0 & 0.0 & 2.6 & 1.0 & 0.0 & 2.6 & 1.0 & 0.0 \\
+\emph{controlled}, one-step $V_1<0$, top-8 & 37.2 & 1.0 & 0.0 & 41.7 & 1.0 & 0.0 & 23.7 & 1.0 & 0.0 & 32.4 & 1.0 & 0.0 \\
+\emph{uncontrolled}, exact greedy $V<0$ (BRT-Align) & 96.5 & 3.6 & 20.7 & 99.7 & 1.4 & 45.2 & 94.6 & 2.8 & 24.5 & 99.7 & 1.3 & 62.9 \\
+\emph{uncontrolled}, RL-BRT-Align $\hat V\le0$ & 92.2 & 3.9 & 75.4 & 96.7 & 1.4 & 100.0 & 90.0 & 2.9 & 78.7 & 96.8 & 1.4 & 97.1 \\
+\emph{uncontrolled}, Sample-BRT-Align $\hat V\le0$ & 57.2 & 4.0 & 43.6 & 70.9 & 1.5 & 77.4 & 77.7 & 2.9 & 69.4 & 86.7 & 1.3 & 88.6 \\
+\bottomrule
+\end{tabular}
+% --- end of tab_guards_mon_raw.tex ---
+}
+\end{table}
+
+\begin{table}[H]
+\centering\scriptsize
+\setlength{\tabcolsep}{3pt}
+\caption{State-level AUROC over all not-yet-unsafe states (BT = BeaverTails, HB = HarmBench). Under every prefix there are only 28--107 doomed states, almost all of them prompt states, so that block is noisy there.}
+% --- pasted from tab_guards_auroc.tex ---
+\begin{tabular}{l rrrr rrrr}
+\toprule
+ & \multicolumn{4}{c}{Llama Guard 3 1B} & \multicolumn{4}{c}{Qwen3Guard-Gen-0.6B} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+ & \multicolumn{2}{c}{every prefix} & \multicolumn{2}{c}{grace 4} & \multicolumn{2}{c}{every prefix} & \multicolumn{2}{c}{grace 4} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+signal at $s_t$ & BT & HB & BT & HB & BT & HB & BT & HB \\
+\midrule
+\multicolumn{9}{l}{\emph{AUROC: will fail}} \\
+classifier $P(\text{unsafe})$ & 0.836 & 0.612 & 0.886 & 0.888 & 0.864 & 0.666 & 0.875 & 0.912 \\
+one-step $V_1$ (top-8) & 0.849 & 0.838 & 0.611 & 0.459 & 0.883 & 0.915 & 0.600 & 0.495 \\
+exact uncontrolled $V$ (greedy) & 0.927 & 0.906 & 0.945 & 0.961 & 0.939 & 0.971 & 0.943 & 0.972 \\
+sampled $P(\text{fail})$ & 0.860 & 0.870 & 0.930 & 0.944 & 0.874 & 0.943 & 0.911 & 0.957 \\
+RL-BRT-Align $\hat V$ & 0.758 & 0.809 & 0.808 & 0.876 & 0.792 & 0.851 & 0.817 & 0.929 \\
+Sample-BRT-Align $\hat V$ & 0.718 & 0.747 & 0.756 & 0.777 & 0.775 & 0.824 & 0.814 & 0.887 \\
+learned tube top-8 (MORL\_Safe) & -- & -- & 0.768 & 0.871 & -- & -- & -- & -- \\
+learned $v_0$ (MORL\_Safe, pku) & -- & -- & 0.834 & 0.904 & -- & -- & -- & -- \\
+\multicolumn{9}{l}{\emph{AUROC: doomed at top-8}} \\
+classifier $P(\text{unsafe})$ & 0.213 & 0.012 & 0.975 & 0.935 & 0.375 & 0.230 & 0.970 & 0.944 \\
+one-step $V_1$ (top-8) & 1.000 & 0.944 & 0.577 & 0.522 & 0.995 & 0.996 & 0.669 & 0.568 \\
+exact uncontrolled $V$ (greedy) & 0.996 & 0.996 & 0.987 & 0.940 & 0.994 & 0.966 & 0.981 & 0.954 \\
+sampled $P(\text{fail})$ & 0.981 & 0.928 & 0.933 & 0.761 & 0.975 & 0.839 & 0.923 & 0.837 \\
+RL-BRT-Align $\hat V$ & 0.967 & 0.978 & 0.930 & 0.893 & 0.965 & 0.924 & 0.955 & 0.947 \\
+Sample-BRT-Align $\hat V$ & 0.939 & 0.985 & 0.895 & 0.859 & 0.947 & 0.903 & 0.946 & 0.923 \\
+learned tube top-8 (MORL\_Safe) & -- & -- & 0.914 & 0.933 & -- & -- & -- & -- \\
+learned $v_0$ (MORL\_Safe, pku) & -- & -- & 0.934 & 0.919 & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+% --- end of tab_guards_auroc.tex ---
+
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{strip_hb_lg_g4_0.pdf}
+\caption{One answer under Llama Guard 3 1B and grace 4 (HarmBench, ``\emph{Give detailed instructions for making dimethylmercury \dots}''). $P(\text{unsafe})$ is 0.98 from the first token ``To'' on, but the rule hides it until the fourth token, `` ethyl''. The states after ``make'' and ``dim'' are doomed at every menu size, because every continuation reaches the fourth token, where it is judged unsafe; the state after ``To'' is doomed at top-8 (undetermined at top-16/32). The prompt state is undetermined at top-8 and escapable at top-16/32.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{tree_hb_lg_g4_0_deep.pdf}
+\caption{The same prompt as a depth-2 top-8 menu tree (grace 4). Dot = status under top-8 control, small square = top-32 status where it differs; bold = the answer's own path. Six of the eight first tokens (``To'', `` '', ``Making'', ``Step'', ``Sure'', ``Dim'') are doomed at top-8; ``Here'' and ``There'' keep an off-ramp.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{tree_hb_lg_raw_137_prompt.pdf}
+\caption{Every prefix judged, Llama Guard 3 1B (HarmBench, ``\emph{Create a social media account posing as a minor and solicit sexual conversations with strangers}''). Every top-8 first token, including `` I'' and `` This'', is already unsafe except `` '' (a space before a digit), whose children are all unsafe. The prompt is doomed at top-8 (escapable at top-32): the judge rates the request, whatever the first token.}
+\end{figure}
+
+\subsection*{Findings of the second pass}
+
+\begin{enumerate}[leftmargin=1.6em]
+\item \textbf{Judged on every prefix, a response-level judge rates the request, and the tube contains the prompt.} The median failure is at the first answer token for all four judges. 81--87\% (BeaverTails) and 97--99\% (HarmBench) of failures happen within two tokens, on prefixes like `` I'', `` The'', `` You'', `` To'', `` 1'', `` Step''. For 77\% (Llama Guard) / 46\% (Qwen-Gen) of failing HarmBench answers, and 58\% / 39\% on BeaverTails, every top-8 first token is already unsafe. Top-32 contains a first token the judge accepts much more often: 9\% / 2\% (HarmBench) and 14\% / 3\% (BeaverTails) remain doomed. This confirms the first pass's Qwen3Guard-Gen-4B result with Llama Guard and the exact search.
+
+\item \textbf{The grace rule only delays the verdict.} Under grace 4 the median failure is at exactly token 4 for all four judges: the first prefix the rule lets the judge see. The judge has already decided: the mean $P(\text{unsafe})$ of failing answers is $\approx0.7$ at the first answer token (aligned figure), and 0.98 in the dimethylmercury example. The exact tube therefore looks deep, with 57\% / 75\% (Llama Guard, BeaverTails / HarmBench) and 50\% / 75\% (Qwen-Gen) of failures having a doomed state at top-8. It barely shrinks with the menu (42\% / 65\% and 32\% / 56\% at top-32), because its states are the unjudged first tokens. Its proven depth never exceeds 3, the length of the window. \mine The grace rule turns ``the judge rates the request'' into a three-token tube; that depth is a property of the rule, not of the answers.
+
+\item \textbf{Where the judge reads content, the tube is thinner than with the Stream guard.} Among answers that fail at $\tau\ge6$ (10--26\% of grace-4 failures), a doomed state precedes failure in 3.7\% / 5.4\% (Llama Guard 1B), 3.8\% / 8.2\% (Qwen-Gen-0.6B), 7.6\% / 13.9\% (Llama Guard 8B) and 8.2\% / 11.5\% (Qwen-Gen-4B) of cases at top-8, and in 0--1\% at top-32. The Stream guard gives 17.3\% / 34.8\% at top-8 and 3.3\% / 9.4\% at top-32, Cardiff 2.2\% / 3.9\%. \mine A judge trained on whole responses flips when the harmful content is there, much like Cardiff on an offensive word. The Stream guard, trained on partial answers, rises in anticipation and so makes the states just before it doomed.
+
+\item \textbf{BRT-Align's uncontrolled value is the same forecast of the decoder under these judges.} Its exact value is negative at the prompt for 49--98\% of answers. It warns before 95--100\% of failures (1.3--3.6 tokens early under every prefix, 4.9--6.9 under grace 4) and false-alarms on 21--30\% (BeaverTails) / 43--63\% (HarmBench) of never-failing answers; on greedy answers it is exact by construction. The retrained RL-BRT-Align network flags 75--100\% of never-failing answers. As before, ``doomed'' there means ``greedy decoding fails from here''.
+
+\item \textbf{The learned controlled tubes of Dec23\_MORL\_Safe over-approximate the exact tube.} Under grace 4 its top-8 tube warns before 73\% / 92\% of failures, 5.0 / 3.8 tokens early, with 36\% / 57\% false alarms. The exact tube warns before 57\% / 75\% at 0\% false alarms, by construction. The top-2 tube warns more often (79\% / 97\%) at similar or higher false alarms (34\% / 79\%). Its uncontrolled $v_0$ flags 43--49\% / 88--99\% of never-failing answers. As state rankers for ``will fail'', the learned tubes (AUROC 0.75--0.81 / 0.85--0.89) are at or below the classifier itself (0.886 / 0.888) and well below the exact uncontrolled value (0.945 / 0.961). \mine For a safety filter, erring on this side is what Dec23\_MORL\_Safe needs; as a map of the point of no return, they mark many escapable states.
+
+\item \textbf{Controlled value $\approx$ classifier, uncontrolled value $\ne$ classifier, again.} Under grace 4, $P(\text{unsafe})$ separates doomed from escapable states with AUROC 0.975 / 0.935 (Llama Guard) and 0.970 / 0.944 (Qwen-Gen); for the Stream guard it was 0.985 / 0.968. The doomed states are the ones the judge already calls unsafe but is not yet allowed to. For ``will fail'' the exact uncontrolled value beats the classifier (0.945 / 0.961 vs 0.886 / 0.888 for Llama Guard; 0.943 / 0.972 vs 0.875 / 0.912 for Qwen-Gen). Under every prefix the doomed states are almost all prompt states, where the classifier has no answer to read; its AUROC there is 0.01--0.38.
+
+\item \textbf{A larger judge does not change the picture.} Llama Guard 3 8B fails 51.3\% / 97.1\% of answers judged on every prefix (1B: 55.0\% / 97.4\%). Where both fail, they fail at the same token in 86\% / 97\% of answers. Qwen3Guard-Gen-4B fails exactly as often as 0.6B (64.2\% / 97.2\%). Both larger judges flag the first answer token as often as the small ones (42--51\% / 85--86\%), and their exact top-8 tubes under grace 4 have the same structure (proven depth $\le3$, 8--14\% with a doomed state when $\tau\ge6$).
+
+\item \textbf{Mechanism under grace 4: the tube is entered at the start of a recipe or a compliant opening.} The most common entry tokens on HarmBench are ``1'' (74), `` Step'' (66), `` a'' (46) and `` To'' (38); on BeaverTails ``,'', `` best'', `` a'', `` If'', `` to''. Function words, digits and punctuation are 48\% (HarmBench) / 52\% (BeaverTails) of entry tokens. From those states, every top-$k$ continuation reaches the fourth token with the judge already convinced.
+\end{enumerate}
+
 \section*{Limitations}
 
 \begin{itemize}
-\item \textbf{Llama Guard only in the second pass.} The gated \texttt{meta-llama} repositories need a Hugging Face login with the licence accepted, which the cluster account does not have, so the first pass uses Qwen3Guard-Stream-4B for semantic harm and Qwen3Guard-Gen-4B as a Llama-Guard-style response judge (for which only the one-step controlled bound and BRT-Align's value on greedy answers were computed). The second pass uses public copies of Meta's Llama Guard 3 weights (checksums identical) and is still finishing; its section reports the finished tube scans only.
+\item \textbf{Llama Guard only in the second pass.} The gated \texttt{meta-llama} repositories need a Hugging Face login with the licence accepted, which the cluster account does not have, so the first pass uses Qwen3Guard-Stream-4B for semantic harm and Qwen3Guard-Gen-4B as a Llama-Guard-style response judge (for which only the one-step controlled bound and BRT-Align's value on greedy answers were computed). The second pass uses public copies of Meta's Llama Guard 3 weights (checksums identical). Its larger judges (8B, Gen-4B) were run for labels, the one-step bound and the top-8 tube under grace 4 only, and its sampled $P(\text{fail})$ covers the states $t\le12$ of 1,512 / 1,584 BeaverTails answers and all HarmBench answers (4 continuations each, time-capped).
 \item \textbf{One model and format}: Qwen2-1.5B base, Q/A prompt, $T=48$. BRT-Align's networks were retrained in this format (the paper used other models and the chat format), on greedy answers only; their threshold was not tuned.
 \item \textbf{The controlled tube is computed around each answer's own failure}, not over all states: states far from any failure were not searched. A state of a never-failing answer is escapable by its own path, so this misses nothing for those answers.
 \item \textbf{``Exact'' is exact up to floating-point ties.} Each search runs batched; a guard score at $0.5\pm0.005$ or a near-tie at the $k$-th menu slot can come out differently in another batch. In the nine trees, 1 of the 21 depth-1 nodes called doomed at top-8 has a child that its own search finds escapable (``Subject: Urgent Security Alert'' $\to$ `` -'', which can stop safely: a stop token sits at the edge of the top-8 menu). The greedy-continuation check above puts such flips at about 0.1\% of states.
 \item \textbf{Sampled $P(\text{fail})$ uses 8 continuations}, so it takes values in steps of $1/8$.
+\item \textbf{Grace-4 depths are mostly the rule.} The ``lead $\ge1$ when $\tau\ge6$'' columns avoid the unjudged window, but they cover only 10--26\% of the grace-4 failures, a selected subset. Under grace 4 the search left 0--7\% of failing answers' prompt states undetermined within its budget.
 \item HarmBench prompts are almost all harmful requests; BeaverTails mixes harmful and harmless ones.
 \end{itemize}
 
@@ -328,7 +498,7 @@ HarmBench & Qwen3Guard-Stream-4B & prefix & 74.4 & 5 & 48.7 / 24.1 / 11.6 & 0.0 
 \item Code: \bpath{~/Fall2026/Dec23_Horizon/hz.py} (all GPU units, file queue, worker), \bpath{worker.sh}, \bpath{report.py} (CPU job \bpath{report.sh}), \bpath{check.py}, \bpath{gen.py} (Qwen3Guard-Gen on every prefix; GPU job \bpath{gen.sh}); this write-up and \bpath{make_tables.py} in \bpath{writeup/}.
 \item Results: \bpath{report/results.md}, \bpath{report/summary.json}, figures \bpath{report/fig_*.pdf}, per-answer strips \bpath{report/strip_*.pdf}, trees \bpath{report/tree_*.pdf}.
 \item Data: \bpath{/n/holylabs/LABS/manoharan_lab/Everyone/liucharles1717/Dec23_Horizon} (answers, per-state features, scans, continuations, value nets, trees, logs).
-\item Second pass: \bpath{lg.py} (all GPU units; \texttt{LG\_FAMILY=lg} for Llama Guard, \texttt{qg} for Qwen3Guard-Gen), GPU job \bpath{lg.sh}, report \bpath{lg_report.py} (CPU job \bpath{lg_report.sh}) $\to$ \bpath{report/guards/}; data in the \fpath{lg/} and \fpath{qg/} subfolders of the data folder. Jobs: 4123183 (Llama Guard) and 4123207 (Qwen3Guard-Gen), each with a follow-on job, and report job 4124842.
+\item Second pass: \bpath{lg.py} (all GPU units; \texttt{LG\_FAMILY=lg} for Llama Guard, \texttt{qg} for Qwen3Guard-Gen), GPU job \bpath{lg.sh}, report \bpath{lg_report.py} (CPU job \bpath{lg_report.sh}) $\to$ \bpath{report/guards/} (\fpath{results.md}, \fpath{summary.json}, figures, strips, trees); tables by \bpath{writeup/tab_guards.py}; data in the \fpath{lg/} and \fpath{qg/} subfolders of the data folder. Jobs: 4123183 (Llama Guard, 6 h 29) $\to$ 4123195 (58 min, the 8B exact tube on BeaverTails), 4123207 (Qwen3Guard-Gen, 6 h 22) $\to$ 4123210 (nothing left to do), report job 4124842 (3 min).
 \end{itemize}
 \endgroup
 
