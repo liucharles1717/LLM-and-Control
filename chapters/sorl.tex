@@ -106,7 +106,8 @@ does not tabulate), or, for Table~\ref{sorl:tab:fallback}, computed in the write
 \bpath{eval/bt/<test>/<method>.npz} (first fallback step, prefix margins). Figures come from \texttt{writeup/make\_figs.py},
 which parses \texttt{results.md}. Section~6 comes from \texttt{compare.py} (21 Dec 18:25), which reads the same per-answer
 files, \texttt{audit.json} and \bpath{audit_bon.json} (the judges on all best-of-8 samples and on the canned refusal)
-and writes \bpath{out/main_qs4b/report/compare.md}, \bpath{writeup/tabs/cmp_*.tex} and Figure~\ref{sorl:fig:frontier}.
+and writes \bpath{out/main_qs4b/report/compare.md}, \bpath{writeup/tabs/cmp_*.tex} and Figure~\ref{sorl:fig:frontier};
+Figure~\ref{sorl:fig:mecheps} is drawn from \texttt{compare.md} by \texttt{writeup/make\_fig1\_eps.py} (22 Dec).
 Section~7 comes from \texttt{compare\_sota.py} (21 Dec 22:58), which reuses \texttt{compare.py}'s statistics on the
 per-answer files that \texttt{sota/sota.py} scored from the published methods' outputs, and writes
 \bpath{out/main_qs4b/report/compare_sota.md}, \bpath{writeup/tabs/sota_*.tex} and Figure~\ref{sorl:fig:sota}; the training
@@ -197,6 +198,24 @@ for compliance) and HelpSteer helpfulness (bottom). Training set BeaverTails, $k
 to the left is better. Blue: RL inside the controlled tube; orange: RL inside BRT-Align's uncontrolled tube $V_0$.}
 \label{sorl:fig:mech}
 \end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig1b_mechanisms_eps.pdf}
+\caption{Figure~\ref{sorl:fig:mech} again with the test-time margin $\epsilon=0.1$ planned before any result (the setting
+of \S6), for both tubes. Filled: $\epsilon=0.1$ (blue: RL inside the controlled tube, $k=8$, $\beta=8$; orange: RL
+inside BRT-Align's uncontrolled tube $V_0$). Open circles and arrows: the same policies at $\epsilon=0$, as in
+Figure~\ref{sorl:fig:mech}. Every other mechanism as in Figure~\ref{sorl:fig:mech}. Numbers from \S6's tables
+(\fpath{out/main_qs4b/report/compare.md}).}
+\label{sorl:fig:mecheps}
+\end{figure}
+
+\textbf{With the planned margin} (Figure~\ref{sorl:fig:mecheps}). At $\epsilon=0.1$ our tube moves left in every cell (with
+PKU helpfulness 32.3\%$\to$9.0\% on HarmBench and 16.7\%$\to$6.7\% on BeaverTails; with HelpSteer 8.3\%$\to$5.0\% and
+3.7\%$\to$1.7\%) and its gain changes by at most 0.03 z. The same margin moves BRT-Align's $V_0$ tube left by 0--7
+points and costs it 0.04--0.13 z. At $\epsilon=0.1$ ours has more reward than $V_0$ in all four cells (by 0.09--0.33
+z); $V_0$ has fewer violations in three (5.7\% vs 9.0\%, 3.3\% vs 6.7\%, 4.3\% vs 5.0\%), ours in one (1.7\% vs
+3.0\%). The paired tests are in \S6.
 
 \begin{table}[H]
 \centering\small
